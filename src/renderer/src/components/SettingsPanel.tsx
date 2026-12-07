@@ -1207,8 +1207,6 @@ export function SettingsPanel() {
                       </div>
                     </>
                   ) : null}
-                  {a.kind === "pi" ? null : (
-                    <>
                   <div className="set-subhead">{t("版本")}</div>
                   <AgentVersions
                     agent={a.kind}
@@ -1216,22 +1214,24 @@ export function SettingsPanel() {
                     found={agentAvail[a.kind]}
                     onChanged={() => void refreshAgentAvail()}
                   >
-                    <div className="set-row set-row-toggle">
-                      <label>{t("禁止自动升级")}</label>
-                      <input
-                        type="checkbox"
-                        aria-label={t("禁止自动升级")}
-                        data-testid={`set-${a.kind}-disable-update`}
-                        checked={a.kind === "codex" ? form.codexDisableUpd : form.disableUpd}
-                        onChange={(e) =>
-                          commit(
-                            a.kind === "codex"
-                              ? { codexDisableUpd: e.target.checked }
-                              : { disableUpd: e.target.checked }
-                          )
-                        }
-                      />
-                    </div>
+                    {a.kind === "pi" ? null : (
+                      <div className="set-row set-row-toggle">
+                        <label>{t("禁止自动升级")}</label>
+                        <input
+                          type="checkbox"
+                          aria-label={t("禁止自动升级")}
+                          data-testid={`set-${a.kind}-disable-update`}
+                          checked={a.kind === "codex" ? form.codexDisableUpd : form.disableUpd}
+                          onChange={(e) =>
+                            commit(
+                              a.kind === "codex"
+                                ? { codexDisableUpd: e.target.checked }
+                                : { disableUpd: e.target.checked }
+                            )
+                          }
+                        />
+                      </div>
+                    )}
                     <div className="set-row">
                       <label>{t("下载源")}</label>
                       <button
@@ -1257,8 +1257,6 @@ export function SettingsPanel() {
                       </button>
                     </div>
                   </AgentVersions>
-                    </>
-                  )}
                 </div>
               ))}
             </div>
