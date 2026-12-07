@@ -7,6 +7,7 @@ import { t } from '../i18n'
 const FG_ICON: Record<ForegroundProgram, IconName> = {
   claude: 'claude',
   codex: 'codex',
+  pi: 'pi',
   pwsh: 'square-terminal',
   cmd: 'terminal',
   sh: 'square-terminal'

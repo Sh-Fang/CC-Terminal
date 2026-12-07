@@ -8,7 +8,7 @@ import type { GroupRec, SessionRec, StoreData, TabRec } from '../../../src/share
 export interface TabSpec {
   id: string
   name?: string
-  kind?: 'terminal' | 'claude' | 'codex'
+  kind?: 'terminal' | 'claude' | 'codex' | 'pi'
   // 会话栈，栈顶在前
   stack?: string[]
   // 有值即历史标签页（已关闭）
@@ -47,7 +47,8 @@ export function buildStore(spec: { groups: GroupSpec[]; sessions?: SessionSpec[]
       closed: g.closed === true
     })
     for (const t of g.tabs) {
-      const agent = t.kind === 'claude' || t.kind === 'codex' ? t.kind : undefined
+      const agent =
+        t.kind === 'claude' || t.kind === 'codex' || t.kind === 'pi' ? t.kind : undefined
       tabs.push({
         id: t.id,
         groupId: g.id,

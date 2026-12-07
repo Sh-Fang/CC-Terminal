@@ -9,6 +9,7 @@ import { sampleUsage } from './resource-usage'
 import { applyOp, setStoreChangeListener, snapshot, type StoreOp } from './store'
 import { agentPathSetting, isAgentAvailable, sessionExists } from './claude-helper'
 import { codexSessionExists, codexSessionPath } from './codex-helper'
+import { piSessionExists, piSessionPath } from './pi-helper'
 import { findSessionJsonl } from './claude-paths'
 import {
   cancelInstall as verCancelInstall,
@@ -57,9 +58,12 @@ function npmRegistry(): string {
   return loadSettings().npmRegistry
 }
 
-// 渲染层传来的智能体名只认这两个
+// 渲染层传来的智能体名只认已知的几个
 function agentOf(v: unknown): AgentKind {
-  return v === 'codex' ? 'codex' : 'claude'
+  if (v === 'codex' || v === 'pi') {
+    return v
+  }
+  return 'claude'
 }
 
 // npm 镜像测速：HEAD 请求测响应头到达耗时，任何状态码都算通；超时/连不上返回 -1
@@ -229,9 +233,17 @@ export function registerPtyIpc(
   ipcMain.handle('agent:available', (_e, agent: unknown) => isAgentAvailable(agentOf(agent)))
   ipcMain.handle('claude:sessionExists', (_e, sessionId: string) => sessionExists(sessionId))
   ipcMain.handle('codex:sessionExists', (_e, sessionId: string) => codexSessionExists(sessionId))
-  ipcMain.handle('session:path', (_e, sessionId: string, agent: unknown) =>
-    agentOf(agent) === 'codex' ? codexSessionPath(sessionId) : findSessionJsonl(sessionId)
-  )
+  ipcMain.handle('pi:sessionExists', (_e, sessionId: string, cwd?: string) => piSessionExists(sessionId, cwd))
+  ipcMain.handle('session:path', (_e, sessionId: string, agent: unknown, cwd?: string) => {
+    const a = agentOf(agent)
+    if (a === 'codex') {
+      return codexSessionPath(sessionId)
+    }
+    if (a === 'pi') {
+      return piSessionPath(sessionId, cwd)
+    }
+    return findSessionJsonl(sessionId)
+  })
   ipcMain.handle('claude:sessionMeta', (_e, sessionId: string) => readSessionMeta(sessionId))
   ipcMain.handle('ver:listInstalled', (_e, agent: unknown) => {
     const a = agentOf(agent)

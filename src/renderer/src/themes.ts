@@ -23,6 +23,7 @@ export interface Settings {
   codexDangerousSkipPermissions: boolean
   codexPath: string
   codexDisableAutoupdater: boolean
+  piPath: string
   npmRegistry: string          // 安装智能体版本用的 npm 源
   lastUsedCwd: string
   sidebarWidth: number
@@ -55,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codexDangerousSkipPermissions: false,
   codexPath: '',
   codexDisableAutoupdater: true,
+  piPath: '',
   npmRegistry: 'https://registry.npmmirror.com',
   lastUsedCwd: '',
   sidebarWidth: 268,

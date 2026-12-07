@@ -46,6 +46,7 @@ const NPM_MIRRORS: { name: string; url: string }[] = [
 const AGENT_TABS: { kind: AgentKind; label: string }[] = [
   { kind: "claude", label: "Claude" },
   { kind: "codex", label: "Codex" },
+  { kind: "pi", label: "Pi" },
 ];
 
 function normUrl(u: string): string {
@@ -100,6 +101,7 @@ interface Form {
   disableUpd: boolean;
   codexDangerMode: boolean;
   codexDisableUpd: boolean;
+  piPath: string;
   showFloater: boolean;
   language: AppLanguage;
 }
@@ -123,6 +125,7 @@ function formFromSettings(s: Settings): Form {
     disableUpd: s.disableAutoupdater,
     codexDangerMode: s.codexDangerousSkipPermissions,
     codexDisableUpd: s.codexDisableAutoupdater,
+    piPath: s.piPath,
     showFloater: s.showFloater,
     language: s.language || "zh",
   };
@@ -147,6 +150,7 @@ export function SettingsPanel() {
   const [agentAvail, setAgentAvail] = useState<Record<AgentKind, boolean>>({
     claude: true,
     codex: true,
+    pi: true,
   });
   const [langOpen, setLangOpen] = useState(false);
   const [langHintShown, setLangHintShown] = useState(false);
@@ -367,6 +371,7 @@ export function SettingsPanel() {
       disableAutoupdater: f.disableUpd,
       codexDangerousSkipPermissions: f.codexDangerMode,
       codexDisableAutoupdater: f.codexDisableUpd,
+      piPath: f.piPath.trim(),
       npmRegistry: f.npmReg.trim() || DEFAULT_SETTINGS.npmRegistry,
       statusDowngradeSec: clamp(
         Number(f.downgradeSec),
@@ -411,11 +416,12 @@ export function SettingsPanel() {
   }
 
   async function refreshAgentAvail(): Promise<void> {
-    const [claude, codex] = await Promise.all([
+    const [claude, codex, pi] = await Promise.all([
       window.term.agentAvailable("claude"),
       window.term.agentAvailable("codex"),
+      window.term.agentAvailable("pi"),
     ]);
-    setAgentAvail({ claude, codex });
+    setAgentAvail({ claude, codex, pi });
   }
 
   // 打开时：绑定表单 + 回到外观分区（或指定的分区） + 环境变量一致性补写 + 重新检测智能体
@@ -1153,7 +1159,34 @@ export function SettingsPanel() {
                   data-testid={`set-agent-page-${a.kind}`}
                   hidden={agentTab !== a.kind}
                 >
-                  {agentAvail[a.kind] ? (
+                  {a.kind === "pi" ? (
+                    <>
+                      <div className="set-subhead">{t("启动")}</div>
+                      <div className="set-row">
+                        <label>{t("可执行文件")}</label>
+                        <input
+                          type="text"
+                          aria-label={t("可执行文件")}
+                          data-testid="set-pi-path"
+                          value={form.piPath}
+                          placeholder={t("留空则使用 PATH 上的 pi")}
+                          onChange={(e) => commit({ piPath: e.target.value })}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: "4px 8px",
+                            font: "inherit",
+                          }}
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>{t("状态")}</label>
+                        <span data-testid="set-pi-avail">
+                          {agentAvail.pi ? t("已找到") : t("未找到")}
+                        </span>
+                      </div>
+                    </>
+                  ) : agentAvail[a.kind] ? (
                     <>
                       <div className="set-subhead">{t("启动")}</div>
                       <div className="set-row set-row-toggle">
@@ -1174,6 +1207,8 @@ export function SettingsPanel() {
                       </div>
                     </>
                   ) : null}
+                  {a.kind === "pi" ? null : (
+                    <>
                   <div className="set-subhead">{t("版本")}</div>
                   <AgentVersions
                     agent={a.kind}
@@ -1222,6 +1257,8 @@ export function SettingsPanel() {
                       </button>
                     </div>
                   </AgentVersions>
+                    </>
+                  )}
                 </div>
               ))}
             </div>

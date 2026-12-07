@@ -31,6 +31,11 @@ const AGENTS: AgentEntry[] = [
     program: 'codex',
     exe: /^codex(\.exe)?$/i,
     cmdline: /@openai[\\/]codex|[\\/]codex(\.js)?(["'\s]|$)|^codex(\s|$)/i
+  },
+  {
+    program: 'pi',
+    exe: /^pi(\.exe)?$/i,
+    cmdline: /@earendil-works[\\/]pi-coding-agent|pi-launcher\.js|^pi(\s|$)/i
   }
 ]
 

@@ -24,7 +24,7 @@ function sendKey(tabId: string, data: string): void {
 
 /** 智能体是否正在这个标签页的终端里运行 */
 function agentRunning(tab: RemoteTab): boolean {
-  return tab.fg === 'claude' || tab.fg === 'codex'
+  return tab.fg === 'claude' || tab.fg === 'codex' || tab.fg === 'pi'
 }
 
 /** 发一段文字再回车；智能体在跑时用括号粘贴，多行文字不会被拆成多次提交 */
@@ -128,7 +128,7 @@ function Composer(props: { tab: RemoteTab; testId: string }) {
 function ResumeBar(props: { tab: RemoteTab }) {
   const { tab } = props
   const [sent, setSent] = useState(false)
-  const name = tab.agent === 'codex' ? 'Codex' : 'Claude Code'
+  const name = tab.agent === 'codex' ? 'Codex' : tab.agent === 'pi' ? 'Pi' : 'Claude Code'
   return (
     <div className="rm-resume" data-testid="rm-resume">
       <span className="rm-resume-text" data-testid="rm-resume-text">{t('{0} 未运行', name)}</span>

@@ -17,6 +17,7 @@ import type {
 } from '../shared/store-types'
 import { migrateLegacy } from './store-migrate'
 import { readSessionMeta } from './jsonl-reader'
+import { readPiSessionMeta } from './pi-helper'
 
 export type { StoreOp, StoreSnapshot } from '../shared/store-types'
 
@@ -72,7 +73,7 @@ function normalize(raw: unknown): StoreData {
       groupId: o.groupId as string,
       name: str(o.name) ?? 'A',
       autoLaunchCC: o.autoLaunchCC === true,
-      agent: o.agent === 'claude' || o.agent === 'codex' ? o.agent : undefined,
+      agent: o.agent === 'claude' || o.agent === 'codex' || o.agent === 'pi' ? o.agent : undefined,
       memo: str(o.memo),
       stack: Array.isArray(o.stack) ? o.stack.filter((x): x is string => typeof x === 'string') : [],
       openedAt: str(o.openedAt) ?? nowIso(),
@@ -89,7 +90,7 @@ function normalize(raw: unknown): StoreData {
     sessions.push({
       id: o.id as string,
       source: isSessionSource(o.source) ? o.source : 'startup',
-      agent: o.agent === 'codex' ? 'codex' : undefined,
+      agent: o.agent === 'codex' || o.agent === 'pi' ? o.agent : undefined,
       createdAt: str(o.createdAt) ?? nowIso(),
       lastTs: str(o.lastTs),
       userTitle: str(o.userTitle),
@@ -229,7 +230,7 @@ export function refreshMetaInBackground(): void {
     const batch = pending.splice(0, META_BATCH)
     for (const s of batch) {
       metaChecked.add(s.id)
-      const meta = readSessionMeta(s.id)
+      const meta = s.agent === 'pi' ? readPiSessionMeta(s.id) : readSessionMeta(s.id)
       if (meta.exists) {
         s.ccTitle = meta.customTitle
         s.firstPrompt = meta.firstPrompt

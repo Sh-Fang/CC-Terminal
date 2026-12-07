@@ -15,7 +15,8 @@ interface AgentSpec {
 }
 const AGENTS: Record<AgentKind, AgentSpec> = {
   claude: { pkg: '@anthropic-ai/claude-code', bin: 'claude', dir: 'cc-versions' },
-  codex: { pkg: '@openai/codex', bin: 'codex', dir: 'codex-versions' }
+  codex: { pkg: '@openai/codex', bin: 'codex', dir: 'codex-versions' },
+  pi: { pkg: '@earendil-works/pi-coding-agent', bin: 'pi', dir: 'pi-versions' }
 }
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmmirror.com'
 

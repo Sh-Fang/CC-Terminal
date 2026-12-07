@@ -118,7 +118,10 @@ export class SessionEventWatcher {
       tabId,
       sessionId,
       source,
-      agent: obj.agent === 'codex' ? ('codex' as const) : undefined,
+      agent:
+        obj.agent === 'codex' || obj.agent === 'pi'
+          ? (obj.agent as 'codex' | 'pi')
+          : undefined,
       cwd: typeof obj.cwd === 'string' ? obj.cwd : undefined,
       ts: typeof obj.ts === 'string' ? obj.ts : undefined
     }

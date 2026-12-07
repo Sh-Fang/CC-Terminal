@@ -181,7 +181,7 @@ async function resumeTab(tabId: string): Promise<void> {
     return
   }
   const fg = foregroundOf(tab)
-  if (fg.program !== 'claude' && fg.program !== 'codex' && fg.atPrompt) {
+  if (fg.program !== 'claude' && fg.program !== 'codex' && fg.program !== 'pi' && fg.atPrompt) {
     void launchCC(tab)
   }
 }
@@ -259,24 +259,25 @@ function quoteShell(s: string, shell?: ForegroundProgram): string {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// 判断命令行是否「启动智能体」（claude / codex / claudePath basename）：命中则跳过 shell-busy，交给 hooks 驱动状态。
-function commandLineIsCcInvocation(cmd: string | undefined, claudePath: string): boolean {
+// 判断命令行是否「启动智能体」（claude / codex / pi 或设置里的路径 basename）：命中则跳过 shell-busy，交给 hooks 驱动状态。
+function commandLineIsCcInvocation(cmd: string | undefined): boolean {
   if (!cmd) return false
   const m = /^\s*(?:(?:Clear-Host|cls|clear)\s*[;&]\s*)?(?:&\s+)?(?:'([^']*)'|"([^"]*)"|(\S+))/i.exec(cmd)
   if (!m) return false
   const exe = (m[1] ?? m[2] ?? m[3] ?? '').toLowerCase()
   if (!exe) return false
   const base = exe.split(/[\\/]/).pop()!.replace(/\.(exe|cmd|ps1|bat)$/i, '')
-  if (base === 'claude') return true
-  if (base === 'codex') return true
-  if (claudePath) {
-    const cpBase = claudePath.toLowerCase().split(/[\\/]/).pop()?.replace(/\.(exe|cmd|ps1|bat)$/i, '') || ''
-    if (cpBase && base === cpBase) return true
+  if (base === 'claude' || base === 'codex' || base === 'pi') return true
+  for (const p of [settings.claudePath, settings.codexPath, settings.piPath]) {
+    if (!p) continue
+    const pBase = p.toLowerCase().split(/[\\/]/).pop()?.replace(/\.(exe|cmd|ps1|bat)$/i, '') || ''
+    if (pBase && base === pBase) return true
   }
   return false
 }
 
 let cachedHookJson: string | null = null
+let cachedPiExtension: string | null = null
 async function hookSettingsArg(shell?: ForegroundProgram): Promise<string> {
   if (!cachedHookJson) cachedHookJson = (await window.term.hookPaths()).ccHooksJson
   return ` --settings ${quoteShell(cachedHookJson, shell)}`
@@ -457,17 +458,41 @@ export function suspendedAgentOf(tab: TerminalTab): AgentKind | null {
   return awaitingResume.has(tab.id) ? launchPlan(tab).agent : null
 }
 
+const AGENT_LABELS: Record<AgentKind, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi'
+}
+
+function agentLabel(agent: AgentKind): string {
+  return AGENT_LABELS[agent]
+}
+
+// 会话记录是否还在：Pi 按 cwd 定位会话目录
+async function agentSessionExists(agent: AgentKind, sessionId: string, cwd?: string): Promise<boolean> {
+  if (agent === 'codex') {
+    return window.term.codexSessionExists(sessionId)
+  }
+  if (agent === 'pi') {
+    return window.term.piSessionExists(sessionId, cwd)
+  }
+  return window.term.claudeSessionExists(sessionId)
+}
+
 // 要启动的智能体，以及是否打算续上主会话（对话记录是否还在由 launchCC 再判断）
 function launchPlan(tab: TerminalTab, pick?: AgentKind): { agent: AgentKind; resume: boolean } {
   const top = tab.activeSessionId
-  const topAgent = top ? (tab.sessions.find((x) => x.sessionId === top)?.agent ?? 'claude') : undefined
-  const agent = pick ?? topAgent ?? tabRec(tab.id)?.agent ?? 'claude'
+  const rec = tabRec(tab.id)
+  const topSess = top ? tab.sessions.find((x) => x.sessionId === top) : undefined
+  // 会话记录没写 agent 的旧数据按标签页记录回退
+  const topAgent = topSess ? (topSess.agent ?? rec?.agent ?? 'claude') : undefined
+  const agent = pick ?? topAgent ?? rec?.agent ?? 'claude'
   return { agent, resume: !!top && topAgent === agent && UUID_RE.test(top) }
 }
 
 // 已显示时只更新图标和文字，计时不重置
 function beginLaunchScreen(tab: TerminalTab, agent: AgentKind, resume: boolean): void {
-  const label = resume ? t('正在恢复会话') : t('正在启动 {0}', agent === 'codex' ? 'Codex' : 'Claude Code')
+  const label = resume ? t('正在恢复会话') : t('正在启动 {0}', agentLabel(agent))
   tab.showLaunchScreen(icon(agent, { size: 40 }), label)
   const w = launchWatch.get(tab.id)
   if (w) {
@@ -526,13 +551,11 @@ function abortLaunch(tab: TerminalTab): void {
 // 主会话的对话记录已不在时按钮改成新开
 async function showResumePrompt(tab: TerminalTab): Promise<void> {
   const { agent, resume } = launchPlan(tab)
-  const startText = t('启动 {0}', agent === 'codex' ? 'Codex' : 'Claude Code')
+  const startText = t('启动 {0}', agentLabel(agent))
   tab.showLaunchScreen(icon(agent, { size: 40 }), '', resume ? t('恢复会话') : startText)
   if (!resume) return
   const top = tab.activeSessionId!
-  const exists = agent === 'codex'
-    ? await window.term.codexSessionExists(top)
-    : await window.term.claudeSessionExists(top)
+  const exists = await agentSessionExists(agent, top, tab.cwd)
   if (!exists && awaitingResume.has(tab.id)) tab.showLaunchScreen(icon(agent, { size: 40 }), '', startText)
 }
 
@@ -596,9 +619,7 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
   // 主会话属于另一个智能体：保留它，直接新开
   let resumeId: string | null = null
   if (resume && top) {
-    const exists = agent === 'codex'
-      ? await window.term.codexSessionExists(top)
-      : await window.term.claudeSessionExists(top)
+    const exists = await agentSessionExists(agent, top, tab.cwd)
     if (exists) {
       resumeId = top
     } else {
@@ -606,9 +627,14 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
       beginLaunchScreen(tab, agent, false)
     }
   }
-  const cmd = agent === 'codex'
-    ? await codexCommand(tab, shell, resumeId)
-    : await claudeCommand(tab, shell, resumeId)
+  let cmd: string | null
+  if (agent === 'codex') {
+    cmd = await codexCommand(tab, shell, resumeId)
+  } else if (agent === 'pi') {
+    cmd = await piCommand(tab, shell, resumeId)
+  } else {
+    cmd = await claudeCommand(tab, shell, resumeId)
+  }
   if (cmd == null || tab.ptyId == null || launchAborted.delete(tab.id)) {
     ccGateRelease(tab.id)
     endLaunchScreen(tab.id)
@@ -621,7 +647,9 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
 
 // 智能体可执行文件的调用前缀：设置里选了路径就用它，否则直接调命令名；找不到时在终端里提示并返回 null
 async function agentInvocation(tab: TerminalTab, agent: AgentKind, shell: ForegroundProgram | undefined): Promise<string | null> {
-  const bin = (agent === 'codex' ? settings.codexPath : settings.claudePath).trim()
+  const bin = (
+    agent === 'codex' ? settings.codexPath : agent === 'pi' ? settings.piPath : settings.claudePath
+  ).trim()
   if (bin) {
     if (!(await window.term.pathExists(bin))) {
       tab.term.writeln(`\x1b[33m${t('[{0} 路径不存在：{1}，跳过自动启动]', agent, bin)}\x1b[0m`)
@@ -662,9 +690,19 @@ async function codexCommand(tab: TerminalTab, shell: ForegroundProgram | undefin
   return `${codexCmd}${sub} -p cc-terminal --dangerously-bypass-hook-trust${updateArg}${dangerArg}`
 }
 
+// 拼 pi 启动命令：-e 传入 app 生成的扩展，会话 id 由 app 指定（恢复时复用原 id）
+async function piCommand(tab: TerminalTab, shell: ForegroundProgram | undefined, resumeId: string | null): Promise<string | null> {
+  const piCmd = await agentInvocation(tab, 'pi', shell)
+  if (piCmd == null) return null
+  if (!cachedPiExtension) cachedPiExtension = (await window.term.hookPaths()).piExtensionJs
+  const extArg = ` -e ${quoteShell(cachedPiExtension, shell)}`
+  const sessionId = resumeId ?? crypto.randomUUID()
+  return `${piCmd} --session-id ${sessionId}${extArg}`
+}
+
 // 找得到的智能体，按固定顺序
 export async function availableAgents(): Promise<AgentKind[]> {
-  const all: AgentKind[] = ['claude', 'codex']
+  const all: AgentKind[] = ['claude', 'codex', 'pi']
   const ok = await Promise.all(all.map((a) => window.term.agentAvailable(a)))
   return all.filter((_, i) => ok[i])
 }
@@ -773,7 +811,7 @@ function buildTab(group: Group, opts: {
         }
         // cc tab 状态完全交给 cc hooks，shell 事件不参与
         if (tabRef.autoLaunchCC) return
-        if (kind === 'start' && commandLineIsCcInvocation(cmd, settings.claudePath)) return
+        if (kind === 'start' && commandLineIsCcInvocation(cmd)) return
         if (kind === 'start') {
           if (tabRef.status === 'busy') return
           tabRef.status = 'busy'
@@ -1470,7 +1508,7 @@ export async function openTabCtx(tabId: string, x: number, y: number): Promise<v
         label: t('启动智能体'),
         icon: icon('bot'),
         children: agents.map((a) => ({
-          label: a === 'codex' ? 'Codex' : 'Claude Code',
+          label: agentLabel(a),
           icon: icon(a),
           act: () => void launchAgentInTab(tabId, a)
         }))
@@ -1528,13 +1566,18 @@ async function copyTabInfo(tabId: string): Promise<void> {
   const agent = remoteAgentOf(tab)
   const sessionId = tab.activeSessionId
   if (agent) {
-    lines.push(t('智能体：{0}', agent === 'codex' ? 'Codex' : 'Claude Code'))
+    lines.push(t('智能体：{0}', agentLabel(agent)))
   }
   if (agent && sessionId) {
     lines.push(t('会话 ID：{0}', sessionId))
-    const resume = agent === 'codex' ? `codex resume ${sessionId}` : `claude --resume ${sessionId}`
+    const resume =
+      agent === 'codex'
+        ? `codex resume ${sessionId}`
+        : agent === 'pi'
+          ? `pi --session-id ${sessionId}`
+          : `claude --resume ${sessionId}`
     lines.push(t('恢复命令：{0}', group.cwd ? `cd "${group.cwd}" && ${resume}` : resume))
-    const file = await window.term.sessionPath(sessionId, agent)
+    const file = await window.term.sessionPath(sessionId, agent, group.cwd)
     if (file) {
       lines.push(t('会话记录：{0}', file))
     }
@@ -1981,7 +2024,7 @@ export async function initApp(): Promise<void> {
       }
     }
     // 智能体退回提示符时还挂着「运行中」（如 Codex 请求出错不发 Stop）→ 降回空闲
-    if (info.atPrompt && (prev?.program === 'claude' || prev?.program === 'codex')) {
+    if (info.atPrompt && (prev?.program === 'claude' || prev?.program === 'codex' || prev?.program === 'pi')) {
       const tab = allTabs().find((t) => t.ptyId === id)
       if (tab && tab.status === 'busy') {
         tab.status = 'idle'

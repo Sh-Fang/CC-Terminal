@@ -401,6 +401,13 @@ app.whenReady().then(() => {
         logEvent('codex_path_autodetected', { path: detected })
       }
     }
+    if (!s.piPath.trim()) {
+      const detected = detectAgentPath('pi')
+      if (detected) {
+        saveSettings({ ...loadSettings(), piPath: detected })
+        logEvent('pi_path_autodetected', { path: detected })
+      }
+    }
   } catch {}
 
   app.on('activate', () => {

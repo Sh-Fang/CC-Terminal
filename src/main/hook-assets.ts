@@ -15,6 +15,7 @@ export interface HookPaths {
   zshProfile: string      // 类 Unix: zsh shell-integration
   zshDotDir: string       // 类 Unix: zsh 启动时临时指向的 ZDOTDIR，读完用户的启动文件再接入 zshProfile
   bashProfile: string     // 类 Unix: bash shell-integration，兼作 --init-file
+  piExtensionJs: string   // Pi 扩展：会话事件与运行状态上报
 }
 
 // 解析 node 绝对路径（cc 跑 hook 的 shell 不一定有 PATH）；
@@ -99,6 +100,56 @@ process.stdin.on('end', () => {
     fs.renameSync(tmp, out);
   } catch (e) {}
 });
+`
+
+// Pi 扩展：启动时用 -e 传入，不写入用户的 ~/.pi 配置。
+// session_start 上报会话 id，agent_start / agent_settled 切换运行状态。
+const piExtensionSource = `// CC Terminal · Pi 扩展
+import { mkdirSync, appendFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+
+const eventsDir = process.env.TERMINAL_EVENTS_DIR || '';
+const stateDir = process.env.TERMINAL_STATE_DIR || '';
+const tab = process.env.TERMINAL_TAB_ID || '';
+
+function writeEvent(row) {
+  if (!eventsDir || !tab) return;
+  try {
+    mkdirSync(eventsDir, { recursive: true });
+    appendFileSync(join(eventsDir, tab + '.jsonl'), JSON.stringify(row) + '\\n', 'utf8');
+  } catch (e) {}
+}
+
+function writeState(state) {
+  if (!stateDir || !tab) return;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    const out = join(stateDir, tab + '.json');
+    const tmp = out + '.' + process.pid + '.tmp';
+    writeFileSync(tmp, JSON.stringify({ state: state, message: null, errorKind: null, ts: new Date().toISOString() }), 'utf8');
+    renameSync(tmp, out);
+  } catch (e) {}
+}
+
+const SOURCE = { startup: 'startup', reload: 'startup', new: 'startup', resume: 'resume', fork: 'fork' };
+
+export default function (pi) {
+  pi.on('session_start', async (event, ctx) => {
+    try {
+      const id = ctx.sessionManager.getSessionId();
+      if (!id) return;
+      writeEvent({
+        sessionId: id,
+        cwd: ctx.cwd || '',
+        source: SOURCE[event.reason] || 'startup',
+        agent: 'pi',
+        ts: new Date().toISOString()
+      });
+    } catch (e) {}
+  });
+  pi.on('agent_start', async () => writeState('busy'));
+  pi.on('agent_settled', async () => writeState('done'));
+}
 `
 
 // pwsh shell-integration：仿 VS Code 输出 OSC 133;A/B/C/D 与 633;E，渲染层据此做非 cc 命令的
@@ -272,11 +323,13 @@ export function ensureHookAssets(): HookPaths {
   const zshProfile = join(userData, 'shell-integration.zsh')
   const bashProfile = join(userData, 'shell-integration.bash')
   const zshDotDir = join(userData, 'zsh')
+  const piExtensionJs = join(userData, 'pi-extension.js')
   writeFileSync(sessionProbeJs, sessionProbeSource('process.argv[2]'), 'utf8')
   writeFileSync(stateProbeJs, stateProbeSource('process.argv[2]', 'process.argv[3]'), 'utf8')
   writeFileSync(pwshProfilePs1, PWSH_PROFILE_PS1, 'utf8')
   writeFileSync(zshProfile, ZSH_PROFILE, 'utf8')
   writeFileSync(bashProfile, BASH_PROFILE, 'utf8')
+  writeFileSync(piExtensionJs, piExtensionSource, 'utf8')
   writeZshDotDir(zshDotDir, zshProfile)
 
   const nodePath = detectNodePath()
@@ -324,7 +377,18 @@ export function ensureHookAssets(): HookPaths {
 
   try { writeCodexProfile(nodePath) } catch {}
 
-  return { ccHooksJson, sessionProbeJs, stateProbeJs, eventsDir, stateDir, pwshProfilePs1, zshProfile, zshDotDir, bashProfile }
+  return {
+    ccHooksJson,
+    sessionProbeJs,
+    stateProbeJs,
+    eventsDir,
+    stateDir,
+    pwshProfilePs1,
+    zshProfile,
+    zshDotDir,
+    bashProfile,
+    piExtensionJs
+  }
 }
 
 // Codex 的 hooks 写成一份独立 profile（$CODEX_HOME/cc-terminal.config.toml），只在 codex -p 时叠加，

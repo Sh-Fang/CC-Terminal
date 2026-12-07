@@ -132,6 +132,25 @@ function claudeSummary(name: string, input: Record<string, unknown>): string {
   }
 }
 
+/** Pi 工具调用折叠时的一行摘要 */
+function piSummary(name: string, args: Record<string, unknown>): string {
+  switch (name) {
+    case 'bash':
+      return firstLine(str(args.command))
+    case 'read':
+    case 'edit':
+    case 'write':
+      return str(args.path) || str(args.file_path)
+    case 'grep':
+    case 'find':
+      return str(args.pattern) || str(args.query) || str(args.path)
+    default: {
+      const s = JSON.stringify(args)
+      return s && s !== '{}' ? firstLine(s) : ''
+    }
+  }
+}
+
 /** Codex 工具调用的命令行：cmd / command 可能是字符串或数组 */
 function codexCommand(args: Record<string, unknown>): string {
   const c = args.cmd ?? args.command
@@ -227,7 +246,7 @@ export class TranscriptDecoder {
   // Codex 分页模式下用户、agent 的文字只认 item_completed
   private codexPaginated = false
 
-  constructor(private readonly agent: 'claude' | 'codex') {}
+  constructor(private readonly agent: 'claude' | 'codex' | 'pi') {}
 
   /** 喂入若干行，返回这次新增或改动的消息 */
   feed(lines: string[]): ChatMessage[] {
@@ -244,6 +263,8 @@ export class TranscriptDecoder {
       }
       if (this.agent === 'claude') {
         this.claude(rec)
+      } else if (this.agent === 'pi') {
+        this.pi(rec)
       } else {
         this.codex(rec)
       }
@@ -386,6 +407,55 @@ export class TranscriptDecoder {
       return
     }
     this.push(NOTICE_ORIGINS.has(origin) ? 'notice' : 'user', id, ts, { type: 'text', text })
+  }
+
+  // ─── Pi ─────────────────────────────
+  // Pi 按文件顺序解码；分支和 compaction 只影响模型上下文，这里展示完整历史
+  private pi(rec: Record<string, unknown>): void {
+    if (rec.type !== 'message') {
+      return
+    }
+    const msg = (rec.message ?? {}) as Record<string, unknown>
+    const ts = str(rec.timestamp)
+    const id = str(rec.id) || `p${this.messages.length}`
+    const role = str(msg.role)
+    if (role === 'user') {
+      const text = textOf(msg.content).trim()
+      if (text) {
+        this.push('user', id, ts, { type: 'text', text })
+      }
+      return
+    }
+    if (role === 'assistant') {
+      for (const b of Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : []) {
+        if (b.type === 'text') {
+          this.addText(id, ts, str(b.text))
+        } else if (b.type === 'toolCall') {
+          const name = str(b.name)
+          const args = (b.arguments ?? {}) as Record<string, unknown>
+          this.addTool(id, ts, {
+            type: 'tool',
+            id: str(b.id) || id,
+            name,
+            summary: piSummary(name, args),
+            input: name === 'bash' ? clip(str(args.command)) : undefined
+          })
+        } else {
+        }
+      }
+      return
+    }
+    if (role === 'toolResult') {
+      this.toolResult(str(msg.toolCallId), textOf(msg.content), msg.isError === true)
+      return
+    }
+    if (role === 'bashExecution') {
+      const cmd = str(msg.command)
+      if (cmd) {
+        this.push('user', id, ts, { type: 'text', text: `! ${cmd}` })
+      }
+      return
+    }
   }
 
   // ─── Codex ─────────────────────────────

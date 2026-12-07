@@ -154,10 +154,15 @@ function basenameOfPath(p: string): string {
   return segs[segs.length - 1] ?? ''
 }
 
-const KIND_OPTIONS: { kind: NewTabKind; icon: 'square-terminal' | 'claude' | 'codex'; label: string }[] = [
+const KIND_OPTIONS: {
+  kind: NewTabKind
+  icon: 'square-terminal' | 'claude' | 'codex' | 'pi'
+  label: string
+}[] = [
   { kind: 'terminal', icon: 'square-terminal', label: '终端' },
   { kind: 'claude', icon: 'claude', label: 'Claude Code' },
-  { kind: 'codex', icon: 'codex', label: 'Codex' }
+  { kind: 'codex', icon: 'codex', label: 'Codex' },
+  { kind: 'pi', icon: 'pi', label: 'Pi' }
 ]
 
 function ModalBody({ cfg }: { cfg: ModalOpts }) {

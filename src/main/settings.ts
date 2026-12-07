@@ -36,6 +36,7 @@ export interface Settings {
   codexDangerousSkipPermissions: boolean
   codexPath: string  // 留空 = 直接调 'codex'；填 = 用这个绝对路径
   codexDisableAutoupdater: boolean  // true = 启动 codex 时关掉启动检查更新
+  piPath: string  // 留空 = 直接调 'pi'；填 = 用这个绝对路径
   npmRegistry: string  // 安装智能体版本用的 npm 源
   lastUsedCwd: string  // 最近一次新建分组选择的 cwd，下次预填用
   sidebarWidth: number
@@ -68,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codexDangerousSkipPermissions: false,
   codexPath: '',
   codexDisableAutoupdater: true,
+  piPath: '',
   npmRegistry: 'https://registry.npmmirror.com',
   lastUsedCwd: '',
   sidebarWidth: 268,
@@ -174,6 +176,7 @@ function normalize(raw: unknown): Settings {
     ),
     codexPath: typeof r.codexPath === 'string' ? r.codexPath : DEFAULT_SETTINGS.codexPath,
     codexDisableAutoupdater: bool(r.codexDisableAutoupdater, DEFAULT_SETTINGS.codexDisableAutoupdater),
+    piPath: typeof r.piPath === 'string' ? r.piPath : DEFAULT_SETTINGS.piPath,
     // 旧版「不用镜像」开关并入下载源：关着的等同选了 npm 官方源
     npmRegistry:
       r.npmMirrorEnabled === false

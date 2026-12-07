@@ -45,6 +45,7 @@ export interface HookPaths {
   zshProfile: string
   zshDotDir: string
   bashProfile: string
+  piExtensionJs: string
 }
 
 export type ThemePreset = 'vscode-dark' | 'vercel-dark' | 'one-dark'
@@ -67,6 +68,7 @@ export interface Settings {
   codexDangerousSkipPermissions: boolean
   codexPath: string
   codexDisableAutoupdater: boolean
+  piPath: string
   npmRegistry: string
   lastUsedCwd: string
   sidebarWidth: number
@@ -135,8 +137,9 @@ export interface TermBridge {
   agentAvailable(agent: AgentKind): Promise<boolean>
   claudeSessionExists(sessionId: string): Promise<boolean>
   codexSessionExists(sessionId: string): Promise<boolean>
+  piSessionExists(sessionId: string, cwd?: string): Promise<boolean>
   // 会话记录文件的绝对路径；找不到返回 null
-  sessionPath(sessionId: string, agent: AgentKind): Promise<string | null>
+  sessionPath(sessionId: string, agent: AgentKind, cwd?: string): Promise<string | null>
   claudeSessionMeta(sessionId: string): Promise<SessionMeta>
   appVersion(): Promise<string>
   // npm 镜像测速：返回响应头到达耗时 ms；超时/连不上返回 -1
@@ -231,7 +234,8 @@ const api: TermBridge = {
   agentAvailable: (agent) => ipcRenderer.invoke('agent:available', agent),
   claudeSessionExists: (sessionId) => ipcRenderer.invoke('claude:sessionExists', sessionId),
   codexSessionExists: (sessionId) => ipcRenderer.invoke('codex:sessionExists', sessionId),
-  sessionPath: (sessionId, agent) => ipcRenderer.invoke('session:path', sessionId, agent),
+  piSessionExists: (sessionId, cwd) => ipcRenderer.invoke('pi:sessionExists', sessionId, cwd),
+  sessionPath: (sessionId, agent, cwd) => ipcRenderer.invoke('session:path', sessionId, agent, cwd),
   claudeSessionMeta: (sessionId) => ipcRenderer.invoke('claude:sessionMeta', sessionId),
   appVersion: () => ipcRenderer.invoke('app:version'),
   npmPing: (url) => ipcRenderer.invoke('npm:ping', url),

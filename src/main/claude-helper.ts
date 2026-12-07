@@ -60,7 +60,13 @@ function detectAgentPathCached(agent: AgentKind): string | null {
 
 export function agentPathSetting(agent: AgentKind): string {
   const s = loadSettings()
-  return (agent === 'codex' ? s.codexPath : s.claudePath).trim()
+  if (agent === 'codex') {
+    return s.codexPath.trim()
+  }
+  if (agent === 'pi') {
+    return s.piPath.trim()
+  }
+  return s.claudePath.trim()
 }
 
 // 找得到 = 设置里选定的可执行文件存在，或 PATH 上有

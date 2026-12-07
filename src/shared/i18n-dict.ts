@@ -560,4 +560,8 @@ export const I18N_EN: Record<string, string> = {
   '你：': 'You: ',
   '切到终端': 'Switch to terminal',
   '切到对话': 'Switch to chat',
+  '可执行文件': 'Executable',
+  '留空则使用 PATH 上的 pi': 'Leave empty to use pi from PATH',
+  '已找到': 'Found',
+  '未找到': 'Not found',
 }

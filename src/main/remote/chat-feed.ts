@@ -5,6 +5,7 @@ import { StringDecoder } from 'node:string_decoder'
 import type { RemoteTab, ServerMsg } from '../../shared/remote'
 import { findSessionJsonl } from '../claude-paths'
 import { codexSessionPath } from '../codex-helper'
+import { piSessionPath } from '../pi-helper'
 import { TranscriptDecoder } from './transcript'
 
 // 每页消息数
@@ -75,7 +76,12 @@ export class ChatFeed {
     this.rest = ''
     this.utf8 = new StringDecoder('utf8')
     if (tab?.agent && this.sessionId) {
-      this.path = tab.agent === 'codex' ? codexSessionPath(this.sessionId) : findSessionJsonl(this.sessionId)
+      this.path =
+        tab.agent === 'codex'
+          ? codexSessionPath(this.sessionId)
+          : tab.agent === 'pi'
+            ? piSessionPath(this.sessionId)
+            : findSessionJsonl(this.sessionId)
     }
     if (!this.path) {
       this.send({ t: 'chat.page', tabId: this.tabId, sessionId: this.sessionId, messages: [], before: null, older: false })
@@ -85,7 +91,9 @@ export class ChatFeed {
       }
       return
     }
-    this.decoder = new TranscriptDecoder(tab?.agent === 'codex' ? 'codex' : 'claude')
+    this.decoder = new TranscriptDecoder(
+      tab?.agent === 'codex' ? 'codex' : tab?.agent === 'pi' ? 'pi' : 'claude'
+    )
     const buf = readFileSync(this.path)
     this.offset = buf.length
     this.decoder.feed(this.split(this.utf8.write(buf)))

@@ -46,7 +46,9 @@ function cmpSemver(a: string, b: string): number {
 
 function pathOf(agent: AgentKind): string {
   const s = getSettings();
-  return (agent === "codex" ? s.codexPath : s.claudePath)?.trim() || "";
+  return (
+    (agent === "codex" ? s.codexPath : agent === "pi" ? s.piPath : s.claudePath)?.trim() || ""
+  );
 }
 
 // 版本管理内部状态：塞进 ref 对象手动 rerender，避免异步流程踩 React state 闭包陈旧坑
@@ -203,7 +205,12 @@ export function AgentVersions({ agent, active, found, onChanged, children }: Pro
   async function activateVersion(path: string): Promise<void> {
     const cur = getSettings();
     if (pathOf(agent) === path) return;
-    const next = agent === "codex" ? { ...cur, codexPath: path } : { ...cur, claudePath: path };
+    const next =
+      agent === "codex"
+        ? { ...cur, codexPath: path }
+        : agent === "pi"
+          ? { ...cur, piPath: path }
+          : { ...cur, claudePath: path };
     updateSettings(next);
     // updateSettings 是 300ms 去抖落盘，refresh 会立即读磁盘；显式 await 一次落盘防抢跑读旧值
     await window.term.saveSettings(next);
