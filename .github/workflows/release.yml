@@ -1,5 +1,7 @@
 # 自动发布：推送到 main 后，若 package.json 的版本号还没有对应的 v<version> tag，
-# 就在 Windows / macOS / Linux 三个跑器上并行打包，全部成功后创建同名 GitHub Release。
+# 就在 Windows / macOS / Linux 三个跑器上并行打包。每个平台打包成功后立刻把产物传到
+# 同名 GitHub Release：先完成的创建 Release，后完成的补充上传。
+# 某个平台失败不影响已经发布的内容；重跑失败任务会把缺的产物补进去。
 # 一次推多个提交只会以最终版本号发一次。也可在 Actions 页面手动触发。
 name: Release
 
@@ -21,21 +23,32 @@ jobs:
     name: 检查版本号
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.ver.outputs.version }}
       should_release: ${{ steps.ver.outputs.should_release }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: 读版本号并比对已有 tag
+      - name: 读版本号并检查 Release 是否齐全
         id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then
-            echo "v$VERSION 已发布过，跳过"
+          TAG="v$VERSION"
+          # 没有 Release 就发布；有 Release 但缺某个平台的产物时也继续，把缺的补进去
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "发现新版本 $TAG，开始打包"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          if echo "$ASSETS" | grep -q '\.exe$' \
+            && echo "$ASSETS" | grep -q '\.dmg$' \
+            && echo "$ASSETS" | grep -qE '\.(AppImage|deb|tar\.gz)$'; then
+            echo "$TAG 三个平台的产物都已存在，跳过"
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "发现新版本 v$VERSION，开始打包"
+            echo "$TAG 缺少部分平台的产物，补齐"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -91,19 +104,23 @@ jobs:
           npm install --no-save --force "@lydell/node-pty-darwin-x64@$PTY" "@koromix/koffi-darwin-x64@$KOFFI"
 
       # --publish never：electron-builder 在 CI 上会隐式尝试自己发布（要 GH_TOKEN），
-      # 发布统一交给 release 任务，这里只打包
+      # 发布统一交给下面的步骤
       - name: 构建并打包
         run: |
           npm run build
           npx electron-builder ${{ matrix.target }} --publish never
 
-      # latest*.yml + blockmap 是 electron-updater 应用内更新的元数据，必须一并上传
-      - name: 上传产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ runner.os }}
-          if-no-files-found: error
-          path: |
+      # 先完成的平台创建 Release 并生成发布说明，后完成的平台把产物补充上去。
+      # 同版本重复上传时用 --clobber 覆盖。
+      - name: 发布到 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          shopt -s nullglob
+          FILES=(
             release/*.exe
             release/*.zip
             release/*.dmg
@@ -112,22 +129,12 @@ jobs:
             release/*.tar.gz
             release/*.blockmap
             release/latest*.yml
-
-  release:
-    name: 创建 Release
-    needs: [check, build]
-    runs-on: ubuntu-latest
-    steps:
-      - name: 下载各平台产物
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: 创建 Release 并上传产物
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.check.outputs.version }}
-          name: v${{ needs.check.outputs.version }}
-          generate_release_notes: true
-          files: dist/*
+          )
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "release 目录下没有打包产物"
+            exit 1
+          fi
+          # 并发创建时只有一个能成功，失败的只要 Release 已存在就继续上传
+          gh release create "$TAG" --title "$TAG" --generate-notes 2>/dev/null \
+            || gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" "${FILES[@]}" --clobber
