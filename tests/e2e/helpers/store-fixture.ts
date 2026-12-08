@@ -30,6 +30,7 @@ export interface SessionSpec {
   id: string
   agent?: AgentKind
   userTitle?: string
+  ccTitle?: string
   firstPrompt?: string
 }
 
@@ -72,6 +73,7 @@ export function buildStore(spec: { groups: GroupSpec[]; sessions?: SessionSpec[]
     agent: s.agent,
     createdAt: now,
     userTitle: s.userTitle,
+    ccTitle: s.ccTitle,
     firstPrompt: s.firstPrompt
   }))
   const firstOpen = tabs.find((x) => !x.closedAt)?.id ?? null

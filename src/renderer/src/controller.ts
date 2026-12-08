@@ -3,7 +3,7 @@
 // 进程态（PTY、状态点、cc 是否活跃）只在渲染层；改动后调 refreshUI() 触发订阅 rev 的组件重渲染。
 import { TerminalTab, type SessionRecord } from './terminal-tab'
 import { DEFAULT_SETTINGS, loadBundledFonts, type Settings } from './themes'
-import { fuzzySearch, sessionTitle, type Range } from './lib/format'
+import { fuzzySearch, sessionRenameInitialTitle, sessionTitle, type Range } from './lib/format'
 import {
   confirmDialog,
   isConfirmOpen,
@@ -76,10 +76,14 @@ export function getChildren(tabId: string): TerminalTab[] {
   return children.get(tabId) ?? []
 }
 
+function ownerTab(tab: TerminalTab): TerminalTab {
+  const parent = isChildId(tab.id) ? findTab(tab.id.slice(0, tab.id.indexOf(CHILD_SEP)))?.tab : undefined
+  return parent ?? tab
+}
+
 // 会话标题按所属标签页计算：下一层的临时会话借用父标签页的会话栈与名字
 export function sessionTitleIn(tab: TerminalTab, sess: SessionRecord): string {
-  const parent = isChildId(tab.id) ? findTab(tab.id.slice(0, tab.id.indexOf(CHILD_SEP)))?.tab : undefined
-  const owner = parent ?? tab
+  const owner = ownerTab(tab)
   return sessionTitle(sess, owner.sessions, owner.name)
 }
 let store: StoreSnapshot = { version: 1, groups: [], tabs: [], sessions: [], activeTabId: null, running: {} }
@@ -1420,20 +1424,26 @@ export function openSessionCtx(sessionId: string, x: number, y: number): void {
 function renameSession(sessionId: string, forceText?: string): void {
   const ctx = activeContext()
   if (!ctx) return
-  const sess = ctx.tab.sessions.find((s) => s.sessionId === sessionId)
+  const owner = ownerTab(ctx.tab)
+  const sess = ctx.tab.sessions.find((s) => s.sessionId === sessionId) ?? owner.sessions.find((s) => s.sessionId === sessionId)
   if (!sess) return
   // 显式清除分支：右键「清除自定义标题」时跳过 modal
   if (forceText === '') {
     void op({ op: 'renameSession', id: sessionId, title: null })
     return
   }
+  const initialName = sessionRenameInitialTitle(sess, owner.name)
   openModal({
     kind: 'rename',
     title: t('重命名会话'),
     sub: '',
-    name: sess.userTitle ?? '',
+    name: initialName,
     okLabel: t('保存'),
-    onOk: (v) => void op({ op: 'renameSession', id: sessionId, title: v.name })
+    onOk: (v) => {
+      // 未改动直接保存时不写入 userTitle，保持原有自动命名状态
+      if (v.name === initialName) return
+      void op({ op: 'renameSession', id: sessionId, title: v.name })
+    }
   })
 }
 

@@ -267,3 +267,18 @@ export function sessionTitle(sess: SessionRecord, sessions: SessionRecord[], tab
   }
   return defaultSessionTitle(sess, sessions)
 }
+
+/** 计算重命名会话弹窗的初始预填值 */
+export function sessionRenameInitialTitle(sess: SessionRecord, tabName?: string): string {
+  // 优先级与展示标题一致，首条消息保留完整文本，兜底「会话 N」时留空
+  if (sess.userTitle) {
+    return sess.userTitle.replace(/[\r\n]+/g, ' ').trim()
+  }
+  if (sess.ccTitle && sess.ccTitle !== tabName) {
+    return sess.ccTitle.replace(/[\r\n]+/g, ' ').trim()
+  }
+  if (sess.firstPrompt) {
+    return sess.firstPrompt.replace(/[\r\n]+/g, ' ').trim()
+  }
+  return ''
+}
