@@ -47,7 +47,13 @@ function cmpSemver(a: string, b: string): number {
 function pathOf(agent: AgentKind): string {
   const s = getSettings();
   return (
-    (agent === "codex" ? s.codexPath : agent === "pi" ? s.piPath : s.claudePath)?.trim() || ""
+    (agent === "codex"
+      ? s.codexPath
+      : agent === "pi"
+        ? s.piPath
+        : agent === "agy"
+          ? s.agyPath
+          : s.claudePath)?.trim() || ""
   );
 }
 
@@ -210,7 +216,9 @@ export function AgentVersions({ agent, active, found, onChanged, children }: Pro
         ? { ...cur, codexPath: path }
         : agent === "pi"
           ? { ...cur, piPath: path }
-          : { ...cur, claudePath: path };
+          : agent === "agy"
+            ? { ...cur, agyPath: path }
+            : { ...cur, claudePath: path };
     updateSettings(next);
     // updateSettings 是 300ms 去抖落盘，refresh 会立即读磁盘；显式 await 一次落盘防抢跑读旧值
     await window.term.saveSettings(next);

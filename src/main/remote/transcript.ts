@@ -2,6 +2,7 @@
 // 一轮里 agent 的多段文字和工具调用合进同一条消息；工具结果按调用 id 回填到对应的工具块。
 // 解码器有状态，可以先喂历史再逐行喂新内容，返回这次改动过的消息。
 import type { ChatBlock, ChatMessage } from '../../shared/remote'
+import { extractAgyUserText } from '../agy-helper'
 
 type ToolBlock = Extract<ChatBlock, { type: 'tool' }>
 
@@ -151,6 +152,41 @@ function piSummary(name: string, args: Record<string, unknown>): string {
   }
 }
 
+/** Antigravity transcript 里的 args 值常为 JSON 编码后的字符串（如 "\"foo\""），解包一层 */
+function unwrapAgyArg(v: unknown): string {
+  if (typeof v !== 'string') {
+    return v == null ? '' : String(v)
+  }
+  const t = v.trim()
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith('{') && t.endsWith('}'))) {
+    try {
+      const parsed = JSON.parse(t) as unknown
+      if (typeof parsed === 'string') return parsed
+    } catch {}
+  }
+  return v
+}
+
+/** Antigravity 工具调用折叠时的一行摘要 */
+function agySummary(name: string, args: Record<string, unknown>): string {
+  switch (name) {
+    case 'run_command':
+      return firstLine(unwrapAgyArg(args.toolSummary) || unwrapAgyArg(args.CommandLine))
+    case 'read_file':
+    case 'write_file':
+    case 'edit_file':
+      return unwrapAgyArg(args.Path)
+    case 'search_web':
+      return unwrapAgyArg(args.query)
+    default: {
+      const entries = Object.entries(args)
+        .map(([k, v]) => `${k}=${unwrapAgyArg(v)}`)
+        .join(', ')
+      return entries ? firstLine(entries) : ''
+    }
+  }
+}
+
 /** Codex 工具调用的命令行：cmd / command 可能是字符串或数组 */
 function codexCommand(args: Record<string, unknown>): string {
   const c = args.cmd ?? args.command
@@ -245,8 +281,10 @@ export class TranscriptDecoder {
   private changed = new Set<ChatMessage>()
   // Codex 分页模式下用户、agent 的文字只认 item_completed
   private codexPaginated = false
+  // Antigravity 工具调用无显式 call_id，按顺序与后续 GENERIC 条目配对回填
+  private agyPendingTools: string[] = []
 
-  constructor(private readonly agent: 'claude' | 'codex' | 'pi') {}
+  constructor(private readonly agent: 'claude' | 'codex' | 'pi' | 'agy') {}
 
   /** 喂入若干行，返回这次新增或改动的消息 */
   feed(lines: string[]): ChatMessage[] {
@@ -265,6 +303,8 @@ export class TranscriptDecoder {
         this.claude(rec)
       } else if (this.agent === 'pi') {
         this.pi(rec)
+      } else if (this.agent === 'agy') {
+        this.agy(rec)
       } else {
         this.codex(rec)
       }
@@ -541,5 +581,51 @@ export class TranscriptDecoder {
       return
     }
     this.push('user', id, ts, { type: 'text', text })
+  }
+
+  // ─── Antigravity ─────────────────────────────
+  private agy(rec: Record<string, unknown>): void {
+    const type = str(rec.type)
+    const ts = str(rec.created_at)
+    const step = typeof rec.step_index === 'number' ? String(rec.step_index) : String(this.messages.length)
+    const id = `a${step}`
+    if (type === 'USER_INPUT') {
+      this.agyPendingTools.length = 0
+      const text = extractAgyUserText(str(rec.content))
+      if (text) {
+        this.push('user', id, ts, { type: 'text', text })
+      }
+      return
+    }
+    if (type === 'PLANNER_RESPONSE') {
+      const content = str(rec.content)
+      if (content) {
+        this.addText(id, ts, content)
+      }
+      const calls = Array.isArray(rec.tool_calls) ? (rec.tool_calls as Array<Record<string, unknown>>) : []
+      calls.forEach((tc, idx) => {
+        const name = str(tc.name) || 'tool'
+        const args = (tc.args && typeof tc.args === 'object' ? tc.args : {}) as Record<string, unknown>
+        const callId = `${id}-t${idx}`
+        this.addTool(id, ts, {
+          type: 'tool',
+          id: callId,
+          name,
+          summary: agySummary(name, args),
+          input: name === 'run_command' ? clip(unwrapAgyArg(args.CommandLine)) : undefined
+        })
+        this.agyPendingTools.push(callId)
+      })
+      return
+    }
+    if (type === 'GENERIC') {
+      const callId = this.agyPendingTools.shift()
+      if (!callId) {
+        return
+      }
+      const raw = str(rec.content).replace(/^Created At:[^\n]*\n(?:Completed At:[^\n]*\n)?/, '')
+      const status = str(rec.status).toUpperCase()
+      this.toolResult(callId, raw, status === 'ERROR' || status === 'FAILED')
+    }
   }
 }

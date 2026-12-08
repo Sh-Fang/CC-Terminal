@@ -10,6 +10,7 @@ import { applyOp, setStoreChangeListener, snapshot, type StoreOp } from './store
 import { agentPathSetting, isAgentAvailable, sessionExists } from './claude-helper'
 import { codexSessionExists, codexSessionPath } from './codex-helper'
 import { piSessionExists, piSessionPath } from './pi-helper'
+import { agySessionExists, agySessionPath } from './agy-helper'
 import { findSessionJsonl } from './claude-paths'
 import {
   cancelInstall as verCancelInstall,
@@ -60,7 +61,7 @@ function npmRegistry(): string {
 
 // 渲染层传来的智能体名只认已知的几个
 function agentOf(v: unknown): AgentKind {
-  if (v === 'codex' || v === 'pi') {
+  if (v === 'codex' || v === 'pi' || v === 'agy') {
     return v
   }
   return 'claude'
@@ -234,6 +235,7 @@ export function registerPtyIpc(
   ipcMain.handle('claude:sessionExists', (_e, sessionId: string) => sessionExists(sessionId))
   ipcMain.handle('codex:sessionExists', (_e, sessionId: string) => codexSessionExists(sessionId))
   ipcMain.handle('pi:sessionExists', (_e, sessionId: string, cwd?: string) => piSessionExists(sessionId, cwd))
+  ipcMain.handle('agy:sessionExists', (_e, sessionId: string) => agySessionExists(sessionId))
   ipcMain.handle('session:path', (_e, sessionId: string, agent: unknown, cwd?: string) => {
     const a = agentOf(agent)
     if (a === 'codex') {
@@ -241,6 +243,9 @@ export function registerPtyIpc(
     }
     if (a === 'pi') {
       return piSessionPath(sessionId, cwd)
+    }
+    if (a === 'agy') {
+      return agySessionPath(sessionId)
     }
     return findSessionJsonl(sessionId)
   })
@@ -300,6 +305,11 @@ export function registerPtyIpc(
         env.TERMINAL_TAB_ID = opts.tabId
         env.TERMINAL_EVENTS_DIR = hp.eventsDir
         env.TERMINAL_STATE_DIR = hp.stateDir
+        env.TERMINAL_AGY_PROBE = hp.agyProbeJs
+        // 新建 PTY 时清掉上次 Antigravity 探针缓存，确保本次启动/恢复正常上报 SessionStart
+        if (/^[\w-]+$/.test(opts.tabId)) {
+          try { rmSync(join(hp.stateDir, `${opts.tabId}.agy.state`), { force: true }) } catch {}
+        }
       }
       if (shouldDisableAutoupdate()) {
         env.DISABLE_AUTOUPDATER = '1'
@@ -386,7 +396,9 @@ export function registerPtyIpc(
   // 删掉标签页的状态文件
   ipcMain.on('state:clear', (_e, p: { tabId: string }) => {
     if (!p || typeof p.tabId !== 'string' || !/^[\w-]+$/.test(p.tabId)) return
-    try { rmSync(join(getHookPaths().stateDir, `${p.tabId}.json`), { force: true }) } catch {}
+    const dir = getHookPaths().stateDir
+    try { rmSync(join(dir, `${p.tabId}.json`), { force: true }) } catch {}
+    try { rmSync(join(dir, `${p.tabId}.agy.state`), { force: true }) } catch {}
   })
 
   // 重新加载标签：等旧 PTY 真退出再建新的（避免两个 cc 同时 --resume 同一会话）

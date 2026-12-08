@@ -8,6 +8,7 @@ const ICON_OF: Record<ForegroundProgram, Parameters<typeof icon>[0]> = {
   claude: 'claude',
   codex: 'codex',
   pi: 'pi',
+  agy: 'agy',
   pwsh: 'square-terminal',
   cmd: 'terminal',
   sh: 'square-terminal'

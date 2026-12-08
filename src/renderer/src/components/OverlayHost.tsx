@@ -156,13 +156,14 @@ function basenameOfPath(p: string): string {
 
 const KIND_OPTIONS: {
   kind: NewTabKind
-  icon: 'square-terminal' | 'claude' | 'codex' | 'pi'
+  icon: 'square-terminal' | 'claude' | 'codex' | 'pi' | 'agy'
   label: string
 }[] = [
   { kind: 'terminal', icon: 'square-terminal', label: '终端' },
   { kind: 'claude', icon: 'claude', label: 'Claude Code' },
   { kind: 'codex', icon: 'codex', label: 'Codex' },
-  { kind: 'pi', icon: 'pi', label: 'Pi' }
+  { kind: 'pi', icon: 'pi', label: 'Pi' },
+  { kind: 'agy', icon: 'agy', label: 'Antigravity' }
 ]
 
 function ModalBody({ cfg }: { cfg: ModalOpts }) {

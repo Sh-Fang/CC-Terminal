@@ -16,7 +16,7 @@ export interface CtxItem {
 
 export type ModalKind = 'new-group' | 'new-tab' | 'rename'
 // 新建标签页的类型：终端，或启动某个智能体
-export type NewTabKind = 'terminal' | 'claude' | 'codex' | 'pi'
+export type NewTabKind = 'terminal' | 'claude' | 'codex' | 'pi' | 'agy'
 export interface ModalInput {
   kind: ModalKind
   title: string

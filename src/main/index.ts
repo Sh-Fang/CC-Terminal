@@ -408,6 +408,13 @@ app.whenReady().then(() => {
         logEvent('pi_path_autodetected', { path: detected })
       }
     }
+    if (!s.agyPath.trim()) {
+      const detected = detectAgentPath('agy')
+      if (detected) {
+        saveSettings({ ...loadSettings(), agyPath: detected })
+        logEvent('agy_path_autodetected', { path: detected })
+      }
+    }
   } catch {}
 
   app.on('activate', () => {

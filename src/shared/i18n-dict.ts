@@ -562,6 +562,7 @@ export const I18N_EN: Record<string, string> = {
   '切到对话': 'Switch to chat',
   '可执行文件': 'Executable',
   '留空则使用 PATH 上的 pi': 'Leave empty to use pi from PATH',
+  '可填路径或命令名（如 agx），留空则使用 PATH 上的 agy': 'Path or command (e.g. agx); leave empty to use agy from PATH',
   '已找到': 'Found',
   '未找到': 'Not found',
 }

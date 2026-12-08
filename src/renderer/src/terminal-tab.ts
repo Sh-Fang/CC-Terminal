@@ -33,7 +33,7 @@ export interface TermTabHandlers {
 export interface SessionRecord {
   sessionId: string
   source: 'startup' | 'clear' | 'compact' | 'resume' | 'fork'
-  agent?: 'claude' | 'codex' | 'pi'
+  agent?: 'claude' | 'codex' | 'pi' | 'agy'
   createdAt: string
   userTitle?: string
   ccTitle?: string

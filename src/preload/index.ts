@@ -46,6 +46,8 @@ export interface HookPaths {
   zshDotDir: string
   bashProfile: string
   piExtensionJs: string
+  agySettingsJson: string
+  agyProbeJs: string
 }
 
 export type ThemePreset = 'vscode-dark' | 'vercel-dark' | 'one-dark'
@@ -69,6 +71,8 @@ export interface Settings {
   codexPath: string
   codexDisableAutoupdater: boolean
   piPath: string
+  agyDangerousSkipPermissions: boolean
+  agyPath: string
   npmRegistry: string
   lastUsedCwd: string
   sidebarWidth: number
@@ -138,6 +142,7 @@ export interface TermBridge {
   claudeSessionExists(sessionId: string): Promise<boolean>
   codexSessionExists(sessionId: string): Promise<boolean>
   piSessionExists(sessionId: string, cwd?: string): Promise<boolean>
+  agySessionExists(sessionId: string): Promise<boolean>
   // 会话记录文件的绝对路径；找不到返回 null
   sessionPath(sessionId: string, agent: AgentKind, cwd?: string): Promise<string | null>
   claudeSessionMeta(sessionId: string): Promise<SessionMeta>
@@ -235,6 +240,7 @@ const api: TermBridge = {
   claudeSessionExists: (sessionId) => ipcRenderer.invoke('claude:sessionExists', sessionId),
   codexSessionExists: (sessionId) => ipcRenderer.invoke('codex:sessionExists', sessionId),
   piSessionExists: (sessionId, cwd) => ipcRenderer.invoke('pi:sessionExists', sessionId, cwd),
+  agySessionExists: (sessionId) => ipcRenderer.invoke('agy:sessionExists', sessionId),
   sessionPath: (sessionId, agent, cwd) => ipcRenderer.invoke('session:path', sessionId, agent, cwd),
   claudeSessionMeta: (sessionId) => ipcRenderer.invoke('claude:sessionMeta', sessionId),
   appVersion: () => ipcRenderer.invoke('app:version'),

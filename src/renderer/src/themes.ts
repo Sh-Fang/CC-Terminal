@@ -24,6 +24,8 @@ export interface Settings {
   codexPath: string
   codexDisableAutoupdater: boolean
   piPath: string
+  agyDangerousSkipPermissions: boolean
+  agyPath: string
   npmRegistry: string          // 安装智能体版本用的 npm 源
   lastUsedCwd: string
   sidebarWidth: number
@@ -57,6 +59,8 @@ export const DEFAULT_SETTINGS: Settings = {
   codexPath: '',
   codexDisableAutoupdater: true,
   piPath: '',
+  agyDangerousSkipPermissions: false,
+  agyPath: '',
   npmRegistry: 'https://registry.npmmirror.com',
   lastUsedCwd: '',
   sidebarWidth: 268,

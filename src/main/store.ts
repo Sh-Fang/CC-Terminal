@@ -18,6 +18,7 @@ import type {
 import { migrateLegacy } from './store-migrate'
 import { readSessionMeta } from './jsonl-reader'
 import { readPiSessionMeta } from './pi-helper'
+import { readAgySessionMeta } from './agy-helper'
 
 export type { StoreOp, StoreSnapshot } from '../shared/store-types'
 
@@ -73,7 +74,10 @@ function normalize(raw: unknown): StoreData {
       groupId: o.groupId as string,
       name: str(o.name) ?? 'A',
       autoLaunchCC: o.autoLaunchCC === true,
-      agent: o.agent === 'claude' || o.agent === 'codex' || o.agent === 'pi' ? o.agent : undefined,
+      agent:
+        o.agent === 'claude' || o.agent === 'codex' || o.agent === 'pi' || o.agent === 'agy'
+          ? o.agent
+          : undefined,
       memo: str(o.memo),
       stack: Array.isArray(o.stack) ? o.stack.filter((x): x is string => typeof x === 'string') : [],
       openedAt: str(o.openedAt) ?? nowIso(),
@@ -90,7 +94,8 @@ function normalize(raw: unknown): StoreData {
     sessions.push({
       id: o.id as string,
       source: isSessionSource(o.source) ? o.source : 'startup',
-      agent: o.agent === 'codex' || o.agent === 'pi' ? o.agent : undefined,
+      agent:
+        o.agent === 'codex' || o.agent === 'pi' || o.agent === 'agy' ? o.agent : undefined,
       createdAt: str(o.createdAt) ?? nowIso(),
       lastTs: str(o.lastTs),
       userTitle: str(o.userTitle),
@@ -161,6 +166,8 @@ function ensureSession(id: string, source: SessionSource, ts?: string, agent?: A
   if (!s) {
     s = { id, source, agent, createdAt: ts ?? nowIso() }
     load().sessions.push(s)
+  } else if (!s.agent && agent) {
+    s.agent = agent
   }
   return s
 }
@@ -221,6 +228,12 @@ export function applySessionStart(ev: SessionStartEvent): StoreSnapshot | null {
 const META_BATCH = 8
 const metaChecked = new Set<string>()
 
+function readMetaOf(s: SessionRec) {
+  if (s.agent === 'pi') return readPiSessionMeta(s.id)
+  if (s.agent === 'agy') return readAgySessionMeta(s.id)
+  return readSessionMeta(s.id)
+}
+
 export function refreshMetaInBackground(): void {
   const pending = load().sessions.filter((s) => !s.firstPrompt && !s.ccTitle && !metaChecked.has(s.id))
   if (pending.length === 0) {
@@ -230,7 +243,7 @@ export function refreshMetaInBackground(): void {
     const batch = pending.splice(0, META_BATCH)
     for (const s of batch) {
       metaChecked.add(s.id)
-      const meta = s.agent === 'pi' ? readPiSessionMeta(s.id) : readSessionMeta(s.id)
+      const meta = readMetaOf(s)
       if (meta.exists) {
         s.ccTitle = meta.customTitle
         s.firstPrompt = meta.firstPrompt
@@ -408,10 +421,10 @@ export function applyOp(o: StoreOp): StoreSnapshot {
       break
     }
     case 'refreshMeta': {
-      // 从 cc 对话记录补最后活跃时间、/rename 标题、首条消息
+      // 从对话记录补最后活跃时间、标题、首条消息
       for (const id of o.ids) {
         const s = sessionOf(id)
-        const meta = s ? readSessionMeta(id) : null
+        const meta = s ? readMetaOf(s) : null
         if (!s || !meta?.exists) {
           continue
         }

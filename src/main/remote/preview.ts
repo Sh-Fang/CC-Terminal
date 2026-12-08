@@ -4,6 +4,7 @@ import type { ChatBlock, RemotePreview, RemoteTab } from '../../shared/remote'
 import { findSessionJsonl } from '../claude-paths'
 import { codexSessionPath } from '../codex-helper'
 import { piSessionPath } from '../pi-helper'
+import { agySessionPath } from '../agy-helper'
 import { TranscriptDecoder } from './transcript'
 
 // 只读文件末尾这么多字节
@@ -49,7 +50,9 @@ function pathOf(tab: RemoteTab): string | null {
       ? codexSessionPath(sid)
       : tab.agent === 'pi'
         ? piSessionPath(sid)
-        : findSessionJsonl(sid)
+        : tab.agent === 'agy'
+          ? agySessionPath(sid)
+          : findSessionJsonl(sid)
   if (p) {
     paths.set(sid, p)
   }
@@ -85,7 +88,15 @@ function decode(tab: RemoteTab, path: string, size: number): RemotePreview | nul
     tail.shift()
   }
   lines.push(...tail)
-  const dec = new TranscriptDecoder(tab.agent === 'codex' ? 'codex' : tab.agent === 'pi' ? 'pi' : 'claude')
+  const dec = new TranscriptDecoder(
+    tab.agent === 'codex'
+      ? 'codex'
+      : tab.agent === 'pi'
+        ? 'pi'
+        : tab.agent === 'agy'
+          ? 'agy'
+          : 'claude'
+  )
   dec.feed(lines)
   for (let i = dec.messages.length - 1; i >= 0; i--) {
     const m = dec.messages[i]

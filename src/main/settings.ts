@@ -37,6 +37,9 @@ export interface Settings {
   codexPath: string  // 留空 = 直接调 'codex'；填 = 用这个绝对路径
   codexDisableAutoupdater: boolean  // true = 启动 codex 时关掉启动检查更新
   piPath: string  // 留空 = 直接调 'pi'；填 = 用这个绝对路径
+  // true = 每次启动 agy（新建会话与 --resume 都算）都带 --dangerously-skip-permissions
+  agyDangerousSkipPermissions: boolean
+  agyPath: string  // 留空 = 直接调 'agy'；可填绝对路径或命令名（如 agx）
   npmRegistry: string  // 安装智能体版本用的 npm 源
   lastUsedCwd: string  // 最近一次新建分组选择的 cwd，下次预填用
   sidebarWidth: number
@@ -70,6 +73,8 @@ export const DEFAULT_SETTINGS: Settings = {
   codexPath: '',
   codexDisableAutoupdater: true,
   piPath: '',
+  agyDangerousSkipPermissions: false,
+  agyPath: '',
   npmRegistry: 'https://registry.npmmirror.com',
   lastUsedCwd: '',
   sidebarWidth: 268,
@@ -177,6 +182,11 @@ function normalize(raw: unknown): Settings {
     codexPath: typeof r.codexPath === 'string' ? r.codexPath : DEFAULT_SETTINGS.codexPath,
     codexDisableAutoupdater: bool(r.codexDisableAutoupdater, DEFAULT_SETTINGS.codexDisableAutoupdater),
     piPath: typeof r.piPath === 'string' ? r.piPath : DEFAULT_SETTINGS.piPath,
+    agyDangerousSkipPermissions: bool(
+      r.agyDangerousSkipPermissions,
+      DEFAULT_SETTINGS.agyDangerousSkipPermissions
+    ),
+    agyPath: typeof r.agyPath === 'string' ? r.agyPath : DEFAULT_SETTINGS.agyPath,
     // 旧版「不用镜像」开关并入下载源：关着的等同选了 npm 官方源
     npmRegistry:
       r.npmMirrorEnabled === false

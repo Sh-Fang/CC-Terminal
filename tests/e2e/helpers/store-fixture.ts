@@ -2,13 +2,13 @@
 // 结构跟 src/shared/store-types.ts 的 StoreData 走，主进程读盘时按 src/main/store.ts 的 normalize 校验
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { GroupRec, SessionRec, StoreData, TabRec } from '../../../src/shared/store-types'
+import type { AgentKind, GroupRec, SessionRec, StoreData, TabRec } from '../../../src/shared/store-types'
 
 /** 预置标签页；kind 省略为终端标签页 */
 export interface TabSpec {
   id: string
   name?: string
-  kind?: 'terminal' | 'claude' | 'codex' | 'pi'
+  kind?: 'terminal' | 'claude' | 'codex' | 'pi' | 'agy'
   // 会话栈，栈顶在前
   stack?: string[]
   // 有值即历史标签页（已关闭）
@@ -28,6 +28,7 @@ export interface GroupSpec {
 /** 预置会话的元信息 */
 export interface SessionSpec {
   id: string
+  agent?: AgentKind
   userTitle?: string
   firstPrompt?: string
 }
@@ -48,7 +49,9 @@ export function buildStore(spec: { groups: GroupSpec[]; sessions?: SessionSpec[]
     })
     for (const t of g.tabs) {
       const agent =
-        t.kind === 'claude' || t.kind === 'codex' || t.kind === 'pi' ? t.kind : undefined
+        t.kind === 'claude' || t.kind === 'codex' || t.kind === 'pi' || t.kind === 'agy'
+          ? t.kind
+          : undefined
       tabs.push({
         id: t.id,
         groupId: g.id,
@@ -66,6 +69,7 @@ export function buildStore(spec: { groups: GroupSpec[]; sessions?: SessionSpec[]
   const sessions: SessionRec[] = (spec.sessions ?? []).map((s) => ({
     id: s.id,
     source: 'startup',
+    agent: s.agent,
     createdAt: now,
     userTitle: s.userTitle,
     firstPrompt: s.firstPrompt

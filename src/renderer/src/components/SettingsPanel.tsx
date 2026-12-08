@@ -47,6 +47,7 @@ const AGENT_TABS: { kind: AgentKind; label: string }[] = [
   { kind: "claude", label: "Claude" },
   { kind: "codex", label: "Codex" },
   { kind: "pi", label: "Pi" },
+  { kind: "agy", label: "Antigravity" },
 ];
 
 function normUrl(u: string): string {
@@ -102,6 +103,8 @@ interface Form {
   codexDangerMode: boolean;
   codexDisableUpd: boolean;
   piPath: string;
+  agyDangerMode: boolean;
+  agyPath: string;
   showFloater: boolean;
   language: AppLanguage;
 }
@@ -126,6 +129,8 @@ function formFromSettings(s: Settings): Form {
     codexDangerMode: s.codexDangerousSkipPermissions,
     codexDisableUpd: s.codexDisableAutoupdater,
     piPath: s.piPath,
+    agyDangerMode: s.agyDangerousSkipPermissions,
+    agyPath: s.agyPath,
     showFloater: s.showFloater,
     language: s.language || "zh",
   };
@@ -151,6 +156,7 @@ export function SettingsPanel() {
     claude: true,
     codex: true,
     pi: true,
+    agy: true,
   });
   const [langOpen, setLangOpen] = useState(false);
   const [langHintShown, setLangHintShown] = useState(false);
@@ -372,6 +378,8 @@ export function SettingsPanel() {
       codexDangerousSkipPermissions: f.codexDangerMode,
       codexDisableAutoupdater: f.codexDisableUpd,
       piPath: f.piPath.trim(),
+      agyDangerousSkipPermissions: f.agyDangerMode,
+      agyPath: f.agyPath.trim(),
       npmRegistry: f.npmReg.trim() || DEFAULT_SETTINGS.npmRegistry,
       statusDowngradeSec: clamp(
         Number(f.downgradeSec),
@@ -416,13 +424,21 @@ export function SettingsPanel() {
   }
 
   async function refreshAgentAvail(): Promise<void> {
-    const [claude, codex, pi] = await Promise.all([
+    const [claude, codex, pi, agy] = await Promise.all([
       window.term.agentAvailable("claude"),
       window.term.agentAvailable("codex"),
       window.term.agentAvailable("pi"),
+      window.term.agentAvailable("agy"),
     ]);
-    setAgentAvail({ claude, codex, pi });
+    setAgentAvail({ claude, codex, pi, agy });
   }
+
+  // 修改 agyPath / piPath 后等设置去抖落盘再重测可用状态
+  useEffect(() => {
+    if (!open || section !== "agent" || (agentTab !== "agy" && agentTab !== "pi")) return;
+    const id = window.setTimeout(() => void refreshAgentAvail(), 400);
+    return () => window.clearTimeout(id);
+  }, [open, section, agentTab, form.agyPath, form.piPath]);
 
   // 打开时：绑定表单 + 回到外观分区（或指定的分区） + 环境变量一致性补写 + 重新检测智能体
   const prevOpenRef = useRef(false);
@@ -1159,7 +1175,46 @@ export function SettingsPanel() {
                   data-testid={`set-agent-page-${a.kind}`}
                   hidden={agentTab !== a.kind}
                 >
-                  {a.kind === "pi" ? (
+                  {a.kind === "agy" ? (
+                    <>
+                      <div className="set-subhead">{t("启动")}</div>
+                      <div className="set-row set-row-toggle">
+                        <label>{t("默认以危险模式启动")}</label>
+                        <input
+                          type="checkbox"
+                          aria-label={t("默认以危险模式启动")}
+                          data-testid="set-agy-danger-mode"
+                          checked={form.agyDangerMode}
+                          onChange={(e) =>
+                            commit({ agyDangerMode: e.target.checked })
+                          }
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>{t("可执行文件")}</label>
+                        <input
+                          type="text"
+                          aria-label={t("可执行文件")}
+                          data-testid="set-agy-path"
+                          value={form.agyPath}
+                          placeholder={t("可填路径或命令名（如 agx），留空则使用 PATH 上的 agy")}
+                          onChange={(e) => commit({ agyPath: e.target.value })}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: "4px 8px",
+                            font: "inherit",
+                          }}
+                        />
+                      </div>
+                      <div className="set-row">
+                        <label>{t("状态")}</label>
+                        <span data-testid="set-agy-avail">
+                          {agentAvail.agy ? t("已找到") : t("未找到")}
+                        </span>
+                      </div>
+                    </>
+                  ) : a.kind === "pi" ? (
                     <>
                       <div className="set-subhead">{t("启动")}</div>
                       <div className="set-row">
@@ -1207,56 +1262,60 @@ export function SettingsPanel() {
                       </div>
                     </>
                   ) : null}
-                  <div className="set-subhead">{t("版本")}</div>
-                  <AgentVersions
-                    agent={a.kind}
-                    active={open && section === "agent" && agentTab === a.kind}
-                    found={agentAvail[a.kind]}
-                    onChanged={() => void refreshAgentAvail()}
-                  >
-                    {a.kind === "pi" ? null : (
-                      <div className="set-row set-row-toggle">
-                        <label>{t("禁止自动升级")}</label>
-                        <input
-                          type="checkbox"
-                          aria-label={t("禁止自动升级")}
-                          data-testid={`set-${a.kind}-disable-update`}
-                          checked={a.kind === "codex" ? form.codexDisableUpd : form.disableUpd}
-                          onChange={(e) =>
-                            commit(
-                              a.kind === "codex"
-                                ? { codexDisableUpd: e.target.checked }
-                                : { disableUpd: e.target.checked }
-                            )
-                          }
-                        />
-                      </div>
-                    )}
-                    <div className="set-row">
-                      <label>{t("下载源")}</label>
-                      <button
-                        type="button"
-                        className={"picker-select" + (npmOpen ? " open" : "")}
-                        aria-label={t("下载源")}
-                        data-testid={`set-${a.kind}-npm-registry`}
-                        onClick={(e) => {
-                          e.stopPropagation(); // 挡掉 document.click 关 ctx 的兜底
-                          npmBtnRef.current = e.currentTarget;
-                          openNpmPicker();
-                        }}
+                  {a.kind === "agy" ? null : (
+                    <>
+                      <div className="set-subhead">{t("版本")}</div>
+                      <AgentVersions
+                        agent={a.kind}
+                        active={open && section === "agent" && agentTab === a.kind}
+                        found={agentAvail[a.kind]}
+                        onChanged={() => void refreshAgentAvail()}
                       >
-                        <span className="picker-label">
-                          {npmRegLabel(form.npmReg)}
-                        </span>
-                        <span
-                          className="picker-chev"
-                          dangerouslySetInnerHTML={{
-                            __html: icon("chevron-down", { size: 14 }),
-                          }}
-                        />
-                      </button>
-                    </div>
-                  </AgentVersions>
+                        {a.kind === "pi" ? null : (
+                          <div className="set-row set-row-toggle">
+                            <label>{t("禁止自动升级")}</label>
+                            <input
+                              type="checkbox"
+                              aria-label={t("禁止自动升级")}
+                              data-testid={`set-${a.kind}-disable-update`}
+                              checked={a.kind === "codex" ? form.codexDisableUpd : form.disableUpd}
+                              onChange={(e) =>
+                                commit(
+                                  a.kind === "codex"
+                                    ? { codexDisableUpd: e.target.checked }
+                                    : { disableUpd: e.target.checked }
+                                )
+                              }
+                            />
+                          </div>
+                        )}
+                        <div className="set-row">
+                          <label>{t("下载源")}</label>
+                          <button
+                            type="button"
+                            className={"picker-select" + (npmOpen ? " open" : "")}
+                            aria-label={t("下载源")}
+                            data-testid={`set-${a.kind}-npm-registry`}
+                            onClick={(e) => {
+                              e.stopPropagation(); // 挡掉 document.click 关 ctx 的兜底
+                              npmBtnRef.current = e.currentTarget;
+                              openNpmPicker();
+                            }}
+                          >
+                            <span className="picker-label">
+                              {npmRegLabel(form.npmReg)}
+                            </span>
+                            <span
+                              className="picker-chev"
+                              dangerouslySetInnerHTML={{
+                                __html: icon("chevron-down", { size: 14 }),
+                              }}
+                            />
+                          </button>
+                        </div>
+                      </AgentVersions>
+                    </>
+                  )}
                 </div>
               ))}
             </div>

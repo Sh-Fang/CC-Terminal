@@ -6,6 +6,7 @@ import type { RemoteTab, ServerMsg } from '../../shared/remote'
 import { findSessionJsonl } from '../claude-paths'
 import { codexSessionPath } from '../codex-helper'
 import { piSessionPath } from '../pi-helper'
+import { agySessionPath } from '../agy-helper'
 import { TranscriptDecoder } from './transcript'
 
 // 每页消息数
@@ -81,7 +82,9 @@ export class ChatFeed {
           ? codexSessionPath(this.sessionId)
           : tab.agent === 'pi'
             ? piSessionPath(this.sessionId)
-            : findSessionJsonl(this.sessionId)
+            : tab.agent === 'agy'
+              ? agySessionPath(this.sessionId)
+              : findSessionJsonl(this.sessionId)
     }
     if (!this.path) {
       this.send({ t: 'chat.page', tabId: this.tabId, sessionId: this.sessionId, messages: [], before: null, older: false })
@@ -92,7 +95,13 @@ export class ChatFeed {
       return
     }
     this.decoder = new TranscriptDecoder(
-      tab?.agent === 'codex' ? 'codex' : tab?.agent === 'pi' ? 'pi' : 'claude'
+      tab?.agent === 'codex'
+        ? 'codex'
+        : tab?.agent === 'pi'
+          ? 'pi'
+          : tab?.agent === 'agy'
+            ? 'agy'
+            : 'claude'
     )
     const buf = readFileSync(this.path)
     this.offset = buf.length

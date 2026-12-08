@@ -13,21 +13,25 @@ interface AgentSpec {
   bin: string
   dir: string
 }
-const AGENTS: Record<AgentKind, AgentSpec> = {
+type ManagedAgent = Exclude<AgentKind, 'agy'>
+const AGENTS: Record<ManagedAgent, AgentSpec> = {
   claude: { pkg: '@anthropic-ai/claude-code', bin: 'claude', dir: 'cc-versions' },
   codex: { pkg: '@openai/codex', bin: 'codex', dir: 'codex-versions' },
   pi: { pkg: '@earendil-works/pi-coding-agent', bin: 'pi', dir: 'pi-versions' }
+}
+function isManaged(agent: AgentKind): agent is ManagedAgent {
+  return agent in AGENTS
 }
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmmirror.com'
 
 const IS_WIN = process.platform === 'win32'
 
 // npm --prefix 产物布局：Windows 在 <dir>/ 根下；类 Unix 在 <dir>/bin 与 <dir>/lib/node_modules
-function binPath(agent: AgentKind, prefix: string): string {
+function binPath(agent: ManagedAgent, prefix: string): string {
   const bin = AGENTS[agent].bin
   return IS_WIN ? join(prefix, `${bin}.cmd`) : join(prefix, 'bin', bin)
 }
-function pkgJsonPath(agent: AgentKind, prefix: string): string {
+function pkgJsonPath(agent: ManagedAgent, prefix: string): string {
   const pkg = AGENTS[agent].pkg
   return IS_WIN
     ? join(prefix, 'node_modules', pkg, 'package.json')
@@ -68,7 +72,7 @@ export interface InstallResult {
 }
 
 
-function versionsRoot(agent: AgentKind): string {
+function versionsRoot(agent: ManagedAgent): string {
   const d = join(app.getPath('userData'), AGENTS[agent].dir)
   if (!existsSync(d)) mkdirSync(d, { recursive: true })
   return d
@@ -181,7 +185,7 @@ function safeRegistry(reg: string): string {
   return REGISTRY_RE.test(v) ? v : DEFAULT_NPM_REGISTRY
 }
 
-function readPkgVersion(agent: AgentKind, dir: string): string | null {
+function readPkgVersion(agent: ManagedAgent, dir: string): string | null {
   try {
     const p = pkgJsonPath(agent, dir)
     if (!existsSync(p)) return null
@@ -193,6 +197,7 @@ function readPkgVersion(agent: AgentKind, dir: string): string | null {
 }
 
 export function listInstalled(agent: AgentKind, activePath: string): InstalledVersion[] {
+  if (!isManaged(agent)) return []
   const root = versionsRoot(agent)
   const active = (activePath || '').toLowerCase()
   const out: InstalledVersion[] = []
@@ -222,7 +227,7 @@ export function listInstalled(agent: AgentKind, activePath: string): InstalledVe
 // 从任意可执行路径反查版本号：先按托管布局反推 prefix 读版本，
 // 再向上逐级找同名包的 package.json；找不到返回 null。
 export function versionFromPath(agent: AgentKind, path: string): string | null {
-  if (!path) return null
+  if (!path || !isManaged(agent)) return null
   const prefix = prefixFromBin(path)
   const v1 = readPkgVersion(agent, prefix)
   if (v1) return v1
@@ -246,6 +251,7 @@ export function versionFromPath(agent: AgentKind, path: string): string | null {
 const PLATFORM_BUILD_RE = /-(?:darwin|linux|win32)-(?:x64|arm64)$/
 
 export async function listRemote(agent: AgentKind, registry: string): Promise<string[]> {
+  if (!isManaged(agent)) return []
   const inv = resolveNpmInvocation()
   if (!inv) throw new Error('未找到 npm，请检查 Node.js 安装')
   const reg = safeRegistry(registry)
@@ -288,6 +294,9 @@ export function install(
   onPhase: (phase: string) => void
 ): Promise<InstallResult> {
   const ver = version.trim()
+  if (!isManaged(agent)) {
+    return Promise.resolve({ ok: false, version: ver, error: '该智能体不支持 npm 版本管理' })
+  }
   if (!VERSION_RE.test(ver) && ver !== 'latest') {
     return Promise.resolve({ ok: false, version: ver, error: '版本号格式非法' })
   }
@@ -386,6 +395,7 @@ export function cancelInstall(agent: AgentKind, version: string): { ok: boolean;
 }
 
 export function uninstall(agent: AgentKind, version: string): { ok: boolean; error?: string } {
+  if (!isManaged(agent)) return { ok: false, error: '该智能体不支持 npm 版本管理' }
   if (!VERSION_RE.test(version)) return { ok: false, error: '版本号格式非法' }
   const dir = join(versionsRoot(agent), version)
   if (!existsSync(dir)) return { ok: true }

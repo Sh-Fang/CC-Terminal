@@ -16,6 +16,8 @@ export interface HookPaths {
   zshDotDir: string       // 类 Unix: zsh 启动时临时指向的 ZDOTDIR，读完用户的启动文件再接入 zshProfile
   bashProfile: string     // 类 Unix: bash shell-integration，兼作 --init-file
   piExtensionJs: string   // Pi 扩展：会话事件与运行状态上报
+  agySettingsJson: string // Antigravity --settings 文件：用 title 命令接管探针，不改用户全局配置
+  agyProbeJs: string      // Antigravity 探针：解析 title stdin JSON 上报会话与运行状态
 }
 
 // 解析 node 绝对路径（cc 跑 hook 的 shell 不一定有 PATH）；
@@ -150,6 +152,84 @@ export default function (pi) {
   pi.on('agent_start', async () => writeState('busy'));
   pi.on('agent_settled', async () => writeState('done'));
 }
+`
+
+// Antigravity 探针：由 agy --settings 的 title.command 触发，不修改用户的 ~/.gemini 配置。
+// stdin 收到完整状态 JSON（conversation_id / agent_state / tool_confirmation_pending 等）；
+// 用 stateDir/<tab>.agy.state 记录上一次的会话与上报状态（非 .json 后缀，StateEventWatcher 忽略），
+// 仅在变化时追加 session-events 或原子写 session-state。不输出 stdout，始终 exit 0。
+const agyProbeSource = `// CC Terminal · Antigravity 探针
+const fs = require('fs'); const path = require('path');
+const eventsDir = process.env.TERMINAL_EVENTS_DIR || '';
+const stateDir = process.env.TERMINAL_STATE_DIR || '';
+const tab = process.env.TERMINAL_TAB_ID || '';
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (c) => { raw += c; });
+process.stdin.on('error', () => {});
+process.stdin.on('end', () => {
+  try {
+    if (!tab || !raw) return;
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== 'object') return;
+    const cacheFile = stateDir ? path.join(stateDir, tab + '.agy.state') : '';
+    let prev = { sid: '', rawState: '', reported: '' };
+    if (cacheFile) {
+      try { prev = Object.assign(prev, JSON.parse(fs.readFileSync(cacheFile, 'utf8'))); } catch (e) {}
+    }
+
+    const sid = typeof j.conversation_id === 'string'
+      ? j.conversation_id
+      : (typeof j.session_id === 'string' ? j.session_id : '');
+    const cwd = typeof j.cwd === 'string' ? j.cwd : '';
+    const rawState = typeof j.agent_state === 'string' ? j.agent_state : '';
+    const pendingConfirm = j.tool_confirmation_pending === true;
+    const now = new Date().toISOString();
+
+    let nextSid = prev.sid;
+    if (sid !== prev.sid) {
+      nextSid = sid;
+      if (sid && eventsDir) {
+        const row = { sessionId: sid, cwd: cwd, source: 'startup', agent: 'agy', ts: now };
+        try { fs.mkdirSync(eventsDir, { recursive: true }); } catch (e) {}
+        fs.appendFileSync(path.join(eventsDir, tab + '.jsonl'), JSON.stringify(row) + '\\n', 'utf8');
+      }
+    }
+
+    let nextReported = prev.reported;
+    let emitState = null;
+    if (pendingConfirm || rawState === 'reviewing') {
+      emitState = 'attention';
+    } else if (rawState === 'working' || rawState === 'tool_use') {
+      emitState = 'busy';
+    } else if (rawState === 'error') {
+      emitState = 'error';
+    } else if (rawState === 'idle') {
+      if (prev.reported === 'busy' || prev.reported === 'attention') {
+        emitState = 'done';
+      } else if (!prev.reported) {
+        nextReported = 'idle';
+      }
+    }
+
+    if (emitState && emitState !== prev.reported && stateDir) {
+      nextReported = emitState;
+      const obj = { state: emitState, message: null, errorKind: null, ts: now };
+      try { fs.mkdirSync(stateDir, { recursive: true }); } catch (e) {}
+      const out = path.join(stateDir, tab + '.json');
+      const tmp = out + '.' + process.pid + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+      fs.renameSync(tmp, out);
+    }
+
+    if (cacheFile && (nextSid !== prev.sid || rawState !== prev.rawState || nextReported !== prev.reported)) {
+      try { fs.mkdirSync(stateDir, { recursive: true }); } catch (e) {}
+      const tmp = cacheFile + '.' + process.pid + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ sid: nextSid, rawState: rawState, reported: nextReported }), 'utf8');
+      fs.renameSync(tmp, cacheFile);
+    }
+  } catch (e) {}
+});
 `
 
 // pwsh shell-integration：仿 VS Code 输出 OSC 133;A/B/C/D 与 633;E，渲染层据此做非 cc 命令的
@@ -324,12 +404,14 @@ export function ensureHookAssets(): HookPaths {
   const bashProfile = join(userData, 'shell-integration.bash')
   const zshDotDir = join(userData, 'zsh')
   const piExtensionJs = join(userData, 'pi-extension.js')
+  const agyProbeJs = join(userData, 'agy-probe.cjs')
   writeFileSync(sessionProbeJs, sessionProbeSource('process.argv[2]'), 'utf8')
   writeFileSync(stateProbeJs, stateProbeSource('process.argv[2]', 'process.argv[3]'), 'utf8')
   writeFileSync(pwshProfilePs1, PWSH_PROFILE_PS1, 'utf8')
   writeFileSync(zshProfile, ZSH_PROFILE, 'utf8')
   writeFileSync(bashProfile, BASH_PROFILE, 'utf8')
   writeFileSync(piExtensionJs, piExtensionSource, 'utf8')
+  writeFileSync(agyProbeJs, agyProbeSource, 'utf8')
   writeZshDotDir(zshDotDir, zshProfile)
 
   const nodePath = detectNodePath()
@@ -375,6 +457,22 @@ export function ensureHookAssets(): HookPaths {
   const ccHooksJson = join(userData, 'cc-hooks.json')
   writeFileSync(ccHooksJson, JSON.stringify(settings, null, 2), 'utf8')
 
+  // Antigravity --settings：Windows 上 agy 用 Go exec.Command("cmd", "/c", command) 执行，
+  // command 内含双引号会被转义为 \" 导致 cmd 语法错；因此 Windows 用无引号的
+  // `node -e require(process.env.TERMINAL_AGY_PROBE)`（路径含空格也安全）；类 Unix 走 sh -c 正常加引号。
+  const agyNodeBin = process.platform === 'win32'
+    ? (!/\s/.test(nodePath) ? nodePath : 'node')
+    : nodePath
+  const agyTitleCmd = process.platform === 'win32'
+    ? `${agyNodeBin} -e require(process.env.TERMINAL_AGY_PROBE)`
+    : `"${agyNodeBin}" "${agyProbeJs}"`
+  const agySettingsJson = join(userData, 'agy-settings.json')
+  writeFileSync(
+    agySettingsJson,
+    JSON.stringify({ title: { type: 'command', enabled: true, command: agyTitleCmd } }, null, 2),
+    'utf8'
+  )
+
   try { writeCodexProfile(nodePath) } catch {}
 
   return {
@@ -387,7 +485,9 @@ export function ensureHookAssets(): HookPaths {
     zshProfile,
     zshDotDir,
     bashProfile,
-    piExtensionJs
+    piExtensionJs,
+    agySettingsJson,
+    agyProbeJs
   }
 }
 

@@ -181,7 +181,7 @@ async function resumeTab(tabId: string): Promise<void> {
     return
   }
   const fg = foregroundOf(tab)
-  if (fg.program !== 'claude' && fg.program !== 'codex' && fg.program !== 'pi' && fg.atPrompt) {
+  if (fg.program !== 'claude' && fg.program !== 'codex' && fg.program !== 'pi' && fg.program !== 'agy' && fg.atPrompt) {
     void launchCC(tab)
   }
 }
@@ -267,8 +267,8 @@ function commandLineIsCcInvocation(cmd: string | undefined): boolean {
   const exe = (m[1] ?? m[2] ?? m[3] ?? '').toLowerCase()
   if (!exe) return false
   const base = exe.split(/[\\/]/).pop()!.replace(/\.(exe|cmd|ps1|bat)$/i, '')
-  if (base === 'claude' || base === 'codex' || base === 'pi') return true
-  for (const p of [settings.claudePath, settings.codexPath, settings.piPath]) {
+  if (base === 'claude' || base === 'codex' || base === 'pi' || base === 'agy' || base === 'agx') return true
+  for (const p of [settings.claudePath, settings.codexPath, settings.piPath, settings.agyPath]) {
     if (!p) continue
     const pBase = p.toLowerCase().split(/[\\/]/).pop()?.replace(/\.(exe|cmd|ps1|bat)$/i, '') || ''
     if (pBase && base === pBase) return true
@@ -278,6 +278,7 @@ function commandLineIsCcInvocation(cmd: string | undefined): boolean {
 
 let cachedHookJson: string | null = null
 let cachedPiExtension: string | null = null
+let cachedAgySettings: string | null = null
 async function hookSettingsArg(shell?: ForegroundProgram): Promise<string> {
   if (!cachedHookJson) cachedHookJson = (await window.term.hookPaths()).ccHooksJson
   return ` --settings ${quoteShell(cachedHookJson, shell)}`
@@ -461,7 +462,8 @@ export function suspendedAgentOf(tab: TerminalTab): AgentKind | null {
 const AGENT_LABELS: Record<AgentKind, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  pi: 'Pi'
+  pi: 'Pi',
+  agy: 'Antigravity'
 }
 
 function agentLabel(agent: AgentKind): string {
@@ -475,6 +477,9 @@ async function agentSessionExists(agent: AgentKind, sessionId: string, cwd?: str
   }
   if (agent === 'pi') {
     return window.term.piSessionExists(sessionId, cwd)
+  }
+  if (agent === 'agy') {
+    return window.term.agySessionExists(sessionId)
   }
   return window.term.claudeSessionExists(sessionId)
 }
@@ -632,6 +637,8 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
     cmd = await codexCommand(tab, shell, resumeId)
   } else if (agent === 'pi') {
     cmd = await piCommand(tab, shell, resumeId)
+  } else if (agent === 'agy') {
+    cmd = await agyCommand(tab, shell, resumeId)
   } else {
     cmd = await claudeCommand(tab, shell, resumeId)
   }
@@ -648,9 +655,23 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
 // 智能体可执行文件的调用前缀：设置里选了路径就用它，否则直接调命令名；找不到时在终端里提示并返回 null
 async function agentInvocation(tab: TerminalTab, agent: AgentKind, shell: ForegroundProgram | undefined): Promise<string | null> {
   const bin = (
-    agent === 'codex' ? settings.codexPath : agent === 'pi' ? settings.piPath : settings.claudePath
+    agent === 'codex'
+      ? settings.codexPath
+      : agent === 'pi'
+        ? settings.piPath
+        : agent === 'agy'
+          ? settings.agyPath
+          : settings.claudePath
   ).trim()
   if (bin) {
+    // 裸命令名（不含路径分隔符，如 agx）直接走 PATH 调用
+    if (!/[\\/]/.test(bin)) {
+      if (!(await window.term.agentAvailable(agent))) {
+        tab.term.writeln(`\x1b[90m${t('[{0} 未在 PATH 中，跳过自动启动]', bin)}\x1b[0m`)
+        return null
+      }
+      return bin
+    }
     if (!(await window.term.pathExists(bin))) {
       tab.term.writeln(`\x1b[33m${t('[{0} 路径不存在：{1}，跳过自动启动]', agent, bin)}\x1b[0m`)
       tab.term.writeln(`\x1b[90m${t('请到设置 → 智能体 中重新选择版本。')}\x1b[0m`)
@@ -700,9 +721,21 @@ async function piCommand(tab: TerminalTab, shell: ForegroundProgram | undefined,
   return `${piCmd} --session-id ${sessionId}${extArg}`
 }
 
+// 拼 agy 启动命令：--settings 传入 app 生成的会话级配置（仅本次生效、不写回全局配置）；
+// 恢复会话走 --resume <id>，新建会话的 id 由 agy 生成后经 title 探针上报
+async function agyCommand(tab: TerminalTab, shell: ForegroundProgram | undefined, resumeId: string | null): Promise<string | null> {
+  const agyCmd = await agentInvocation(tab, 'agy', shell)
+  if (agyCmd == null) return null
+  if (!cachedAgySettings) cachedAgySettings = (await window.term.hookPaths()).agySettingsJson
+  const settingsArg = ` --settings ${quoteShell(cachedAgySettings, shell)}`
+  const dangerArg = settings.agyDangerousSkipPermissions ? ' --dangerously-skip-permissions' : ''
+  const resumeArg = resumeId ? ` --resume ${resumeId}` : ''
+  return `${agyCmd}${resumeArg}${dangerArg}${settingsArg}`
+}
+
 // 找得到的智能体，按固定顺序
 export async function availableAgents(): Promise<AgentKind[]> {
-  const all: AgentKind[] = ['claude', 'codex', 'pi']
+  const all: AgentKind[] = ['claude', 'codex', 'pi', 'agy']
   const ok = await Promise.all(all.map((a) => window.term.agentAvailable(a)))
   return all.filter((_, i) => ok[i])
 }
@@ -1575,7 +1608,9 @@ async function copyTabInfo(tabId: string): Promise<void> {
         ? `codex resume ${sessionId}`
         : agent === 'pi'
           ? `pi --session-id ${sessionId}`
-          : `claude --resume ${sessionId}`
+          : agent === 'agy'
+            ? `agy --resume ${sessionId}`
+            : `claude --resume ${sessionId}`
     lines.push(t('恢复命令：{0}', group.cwd ? `cd "${group.cwd}" && ${resume}` : resume))
     const file = await window.term.sessionPath(sessionId, agent, group.cwd)
     if (file) {
@@ -2024,7 +2059,7 @@ export async function initApp(): Promise<void> {
       }
     }
     // 智能体退回提示符时还挂着「运行中」（如 Codex 请求出错不发 Stop）→ 降回空闲
-    if (info.atPrompt && (prev?.program === 'claude' || prev?.program === 'codex' || prev?.program === 'pi')) {
+    if (info.atPrompt && (prev?.program === 'claude' || prev?.program === 'codex' || prev?.program === 'pi' || prev?.program === 'agy')) {
       const tab = allTabs().find((t) => t.ptyId === id)
       if (tab && tab.status === 'busy') {
         tab.status = 'idle'

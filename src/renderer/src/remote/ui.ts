@@ -8,6 +8,7 @@ const FG_ICON: Record<ForegroundProgram, IconName> = {
   claude: 'claude',
   codex: 'codex',
   pi: 'pi',
+  agy: 'agy',
   pwsh: 'square-terminal',
   cmd: 'terminal',
   sh: 'square-terminal'

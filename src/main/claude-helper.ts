@@ -24,14 +24,15 @@ export function whichAllViaLoginShell(name: string): string[] {
   }
 }
 
-// 返回 PATH 上的可执行路径；找不到返回 null。
+// 返回 PATH 上指定命令的可执行路径；找不到返回 null。
 // Windows 按扩展名优先级挑：.cmd > .ps1 > .exe > 其他；类 Unix 取 which 首条。
-export function detectAgentPath(agent: AgentKind): string | null {
+export function detectCommandPath(name: string): string | null {
+  if (!name || /[\\/\s]/.test(name)) return null
   if (!IS_WIN) {
-    const cands = whichAllViaLoginShell(agent)
+    const cands = whichAllViaLoginShell(name)
     return cands[0] ?? null
   }
-  const cands = whereOnCurrentPath(agent)
+  const cands = whereOnCurrentPath(name)
   if (cands.length === 0) return null
   const score = (p: string): number => {
     const ext = p.toLowerCase().match(/\.[a-z]+$/)?.[0] ?? ''
@@ -44,17 +45,21 @@ export function detectAgentPath(agent: AgentKind): string | null {
   return cands[0]
 }
 
+export function detectAgentPath(agent: AgentKind): string | null {
+  return detectCommandPath(agent)
+}
+
 // PATH 查找结果短时缓存：打开设置、新建标签页、右键菜单会连着问，类 Unix 走登录 shell 较慢
 const PATH_CACHE_MS = 3000
-const pathCache = new Map<AgentKind, { at: number; path: string | null }>()
+const pathCache = new Map<string, { at: number; path: string | null }>()
 
-function detectAgentPathCached(agent: AgentKind): string | null {
-  const hit = pathCache.get(agent)
+function detectCommandPathCached(name: string): string | null {
+  const hit = pathCache.get(name)
   if (hit && Date.now() - hit.at < PATH_CACHE_MS) {
     return hit.path
   }
-  const path = detectAgentPath(agent)
-  pathCache.set(agent, { at: Date.now(), path })
+  const path = detectCommandPath(name)
+  pathCache.set(name, { at: Date.now(), path })
   return path
 }
 
@@ -66,14 +71,26 @@ export function agentPathSetting(agent: AgentKind): string {
   if (agent === 'pi') {
     return s.piPath.trim()
   }
+  if (agent === 'agy') {
+    return s.agyPath.trim()
+  }
   return s.claudePath.trim()
 }
 
-// 找得到 = 设置里选定的可执行文件存在，或 PATH 上有
+// 找得到 = 设置里选定的可执行文件（或裸命令名，如 agx）存在，或未配置时 PATH 上有
 export function isAgentAvailable(agent: AgentKind): boolean {
   const p = agentPathSetting(agent)
-  if (p && existsSync(p)) {
-    return true
+  if (p) {
+    if (existsSync(p)) {
+      return true
+    }
+    if (!/[\\/]/.test(p) && detectCommandPathCached(p) != null) {
+      return true
+    }
+    // agyPath 由用户手动填写，填了不存在的路径/命令时如实反馈未找到
+    if (agent === 'agy') {
+      return false
+    }
   }
-  return detectAgentPathCached(agent) != null
+  return detectCommandPathCached(agent) != null
 }

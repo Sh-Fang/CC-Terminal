@@ -36,6 +36,12 @@ const AGENTS: AgentEntry[] = [
     program: 'pi',
     exe: /^pi(\.exe)?$/i,
     cmdline: /@earendil-works[\\/]pi-coding-agent|pi-launcher\.js|^pi(\s|$)/i
+  },
+  {
+    program: 'agy',
+    exe: /^agy(\.exe)?$/i,
+    // 兼容通过 @agx-platform/agx 代理启动器运行 agy（含启动握手期）
+    cmdline: /@agx-platform[\\/]agx|[\\/]agx(\.mjs|\.cmd)?(["'\s]|$)|^agx(\s|$)/i
   }
 ]
 
