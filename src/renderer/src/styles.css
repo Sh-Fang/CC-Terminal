@@ -104,7 +104,8 @@
 :root[data-app-theme='dark'] .sp-busy { background: rgba(97, 175, 239, 0.14); color: #61afef; }
 :root[data-app-theme='dark'] .sp-done { background: rgba(152, 195, 121, 0.14); color: #98c379; }
 :root[data-app-theme='dark'] .set-hint.ok,
-:root[data-app-theme='dark'] .cc-ver-hint.ok { color: #98c379; }
+:root[data-app-theme='dark'] .cc-ver-hint.ok,
+:root[data-app-theme='dark'] .agent-avail.ok { color: #98c379; }
 /* 深色下拖动条 / 分隔线：hover 提示线压暗一档，避免在暗底上显得刺眼 */
 :root[data-app-theme='dark'] .sidebar-resizer:hover::after,
 :root[data-app-theme='dark'] .sidebar-resizer.dragging::after { background: var(--hairline); }
@@ -1145,11 +1146,61 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 .field-check {
   margin: -2px 0 4px;
 }
-/* 新建标签页的类型：终端 / Claude Code / Codex 三选一，沿用设置里的分段控件，撑满一行与输入框同高 */
-.kind-pick { display: flex; width: 100%; height: 40px; }
-.kind-pick .seg-item { flex: 1; justify-content: center; }
-.kind-pick .seg-item span { display: inline-flex; }
-.kind-pick .seg-item:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+/* 新建弹窗「类型」与设置「智能体」页签共用：等宽选项卡片网格，按容器宽度自适应列数 */
+.kind-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.kind-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 10px;
+  min-width: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  background: var(--canvas-soft);
+  color: var(--mute);
+  font-family: var(--sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.kind-item:hover {
+  border-color: var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--ink);
+}
+.kind-item.active {
+  border-color: var(--ink);
+  background: var(--canvas);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: var(--sh-1);
+}
+:root[data-app-theme='dark'] .kind-item:hover,
+:root[data-app-theme='dark'] .kind-item.active {
+  background: var(--canvas-soft-2);
+}
+.kind-item:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.kind-item .kind-ic {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.kind-item .kind-ic svg { display: block; }
+.kind-item .kind-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kind-pick.agent-tabs .kind-item { height: 36px; }
 /* 不用 <label> 包裹：点说明文字不应触发开关（标题/说明是纯文字，可选中） */
 .field-check .fc-line {
   display: flex;
@@ -1475,6 +1526,9 @@ mark.hl {
   font-family: var(--mono);
   font-size: 12px;
 }
+.set-row input::placeholder {
+  color: var(--mute);
+}
 .set-row input:focus,
 .set-row select:focus {
   border-color: var(--ink);
@@ -1633,6 +1687,43 @@ mark.hl {
   flex: 1;
   min-width: 0;
 }
+.path-pick-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+.path-pick-wrap input.path-readonly {
+  cursor: pointer;
+  background: var(--canvas-soft);
+  text-overflow: ellipsis;
+}
+.path-pick-wrap input.path-readonly:hover {
+  border-color: var(--hairline-strong);
+}
+.path-pick-wrap input.path-readonly.has-clear {
+  padding-right: 30px;
+}
+.path-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--mute);
+  cursor: pointer;
+}
+.path-clear:hover {
+  background: var(--canvas-soft-2);
+  color: var(--ink);
+}
+.path-clear svg { display: block; }
 .row-with-btn .btn {
   height: 40px;
   padding: 0 14px;
@@ -1890,6 +1981,23 @@ mark.hl {
   text-transform: none;
   letter-spacing: 0;
 }
+.agent-avail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--mute);
+}
+.agent-avail::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-avail.ok { color: #1a7f37; }
+.agent-avail.miss { color: var(--warning-deep); }
 
 /* Ctrl+P 全局搜索：顶部居中，列表定高可滚动、隐藏滚动条 */
 .scrim.qo-scrim { place-items: start center; padding-top: 72px; z-index: 90; }

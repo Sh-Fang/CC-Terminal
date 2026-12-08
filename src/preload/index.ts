@@ -158,6 +158,7 @@ export interface TermBridge {
   onVerInstallPhase(cb: (p: { agent: AgentKind; version: string; phase: string }) => void): () => void
   hookPaths(): Promise<HookPaths>
   pickDirectory(defaultPath?: string): Promise<string | null>
+  pickFile(defaultPath?: string): Promise<string | null>
   pathExists(p: string): Promise<boolean>
   loadSettings(): Promise<Settings>
   saveSettings(s: Settings): Promise<Settings>
@@ -258,6 +259,7 @@ const api: TermBridge = {
   },
   hookPaths: () => ipcRenderer.invoke('hooks:paths'),
   pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pickDirectory', defaultPath),
+  pickFile: (defaultPath) => ipcRenderer.invoke('dialog:pickFile', defaultPath),
   pathExists: (p) => ipcRenderer.invoke('path:exists', p),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),

@@ -151,6 +151,7 @@ export function SettingsPanel() {
   const sectionRef = useRef(section);
   sectionRef.current = section;
   const [agentTab, setAgentTab] = useState<AgentKind>("claude");
+  const [pickingPath, setPickingPath] = useState<"pi" | "agy" | null>(null);
   // 找不到的智能体只显示版本区，方便安装
   const [agentAvail, setAgentAvail] = useState<Record<AgentKind, boolean>>({
     claude: true,
@@ -431,6 +432,20 @@ export function SettingsPanel() {
       window.term.agentAvailable("agy"),
     ]);
     setAgentAvail({ claude, codex, pi, agy });
+  }
+
+  async function pickAgentPath(kind: "pi" | "agy"): Promise<void> {
+    if (pickingPath) return;
+    setPickingPath(kind);
+    try {
+      const cur = kind === "agy" ? formRef.current.agyPath : formRef.current.piPath;
+      const picked = await window.term.pickFile(cur);
+      if (picked) {
+        commit(kind === "agy" ? { agyPath: picked } : { piPath: picked });
+      }
+    } finally {
+      setPickingPath(null);
+    }
   }
 
   // 修改 agyPath / piPath 后等设置去抖落盘再重测可用状态
@@ -1145,7 +1160,7 @@ export function SettingsPanel() {
               hidden={section !== "agent"}
             >
               <div
-                className="seg-group kind-pick agent-tabs"
+                className="kind-pick agent-tabs"
                 role="tablist"
                 aria-label={t("智能体")}
               >
@@ -1155,16 +1170,17 @@ export function SettingsPanel() {
                     type="button"
                     role="tab"
                     aria-selected={agentTab === a.kind}
-                    className={"seg-item" + (agentTab === a.kind ? " active" : "")}
+                    className={"kind-item" + (agentTab === a.kind ? " active" : "")}
                     data-testid={`set-agent-tab-${a.kind}`}
                     onClick={() => setAgentTab(a.kind)}
                   >
                     <span
+                      className="kind-ic"
                       dangerouslySetInnerHTML={{
                         __html: icon(a.kind, { size: 14 }),
                       }}
                     />
-                    {a.label}
+                    <span className="kind-label">{a.label}</span>
                   </button>
                 ))}
               </div>
@@ -1192,24 +1208,51 @@ export function SettingsPanel() {
                       </div>
                       <div className="set-row">
                         <label>{t("可执行文件")}</label>
-                        <input
-                          type="text"
-                          aria-label={t("可执行文件")}
-                          data-testid="set-agy-path"
-                          value={form.agyPath}
-                          placeholder={t("可填路径或命令名（如 agx），留空则使用 PATH 上的 agy")}
-                          onChange={(e) => commit({ agyPath: e.target.value })}
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            padding: "4px 8px",
-                            font: "inherit",
-                          }}
-                        />
+                        <div className="row-with-btn">
+                          <div className="path-pick-wrap">
+                            <input
+                              type="text"
+                              className={"mono path-readonly" + (form.agyPath ? " has-clear" : "")}
+                              readOnly
+                              aria-label={t("可执行文件")}
+                              data-testid="set-agy-path"
+                              value={form.agyPath}
+                              title={form.agyPath || undefined}
+                              placeholder={t("默认使用 PATH 上的 agy")}
+                              onClick={() => void pickAgentPath("agy")}
+                            />
+                            {form.agyPath ? (
+                              <button
+                                type="button"
+                                className="path-clear"
+                                title={t("清除")}
+                                aria-label={t("清除")}
+                                data-testid="set-agy-path-clear"
+                                onClick={() => commit({ agyPath: "" })}
+                                dangerouslySetInnerHTML={{ __html: icon("close", { size: 12 }) }}
+                              />
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            data-testid="set-agy-path-pick"
+                            disabled={pickingPath === "agy"}
+                            onClick={() => void pickAgentPath("agy")}
+                          >
+                            <span
+                              dangerouslySetInnerHTML={{ __html: icon("folder", { size: 14 }) }}
+                            />
+                            <span>{t("浏览")}</span>
+                          </button>
+                        </div>
                       </div>
                       <div className="set-row">
                         <label>{t("状态")}</label>
-                        <span data-testid="set-agy-avail">
+                        <span
+                          className={"agent-avail " + (agentAvail.agy ? "ok" : "miss")}
+                          data-testid="set-agy-avail"
+                        >
                           {agentAvail.agy ? t("已找到") : t("未找到")}
                         </span>
                       </div>
@@ -1219,24 +1262,51 @@ export function SettingsPanel() {
                       <div className="set-subhead">{t("启动")}</div>
                       <div className="set-row">
                         <label>{t("可执行文件")}</label>
-                        <input
-                          type="text"
-                          aria-label={t("可执行文件")}
-                          data-testid="set-pi-path"
-                          value={form.piPath}
-                          placeholder={t("留空则使用 PATH 上的 pi")}
-                          onChange={(e) => commit({ piPath: e.target.value })}
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            padding: "4px 8px",
-                            font: "inherit",
-                          }}
-                        />
+                        <div className="row-with-btn">
+                          <div className="path-pick-wrap">
+                            <input
+                              type="text"
+                              className={"mono path-readonly" + (form.piPath ? " has-clear" : "")}
+                              readOnly
+                              aria-label={t("可执行文件")}
+                              data-testid="set-pi-path"
+                              value={form.piPath}
+                              title={form.piPath || undefined}
+                              placeholder={t("默认使用 PATH 上的 pi")}
+                              onClick={() => void pickAgentPath("pi")}
+                            />
+                            {form.piPath ? (
+                              <button
+                                type="button"
+                                className="path-clear"
+                                title={t("清除")}
+                                aria-label={t("清除")}
+                                data-testid="set-pi-path-clear"
+                                onClick={() => commit({ piPath: "" })}
+                                dangerouslySetInnerHTML={{ __html: icon("close", { size: 12 }) }}
+                              />
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            data-testid="set-pi-path-pick"
+                            disabled={pickingPath === "pi"}
+                            onClick={() => void pickAgentPath("pi")}
+                          >
+                            <span
+                              dangerouslySetInnerHTML={{ __html: icon("folder", { size: 14 }) }}
+                            />
+                            <span>{t("浏览")}</span>
+                          </button>
+                        </div>
                       </div>
                       <div className="set-row">
                         <label>{t("状态")}</label>
-                        <span data-testid="set-pi-avail">
+                        <span
+                          className={"agent-avail " + (agentAvail.pi ? "ok" : "miss")}
+                          data-testid="set-pi-avail"
+                        >
                           {agentAvail.pi ? t("已找到") : t("未找到")}
                         </span>
                       </div>

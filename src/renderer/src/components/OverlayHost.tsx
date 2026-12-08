@@ -319,19 +319,19 @@ function ModalBody({ cfg }: { cfg: ModalOpts }) {
       {cfg.kinds && cfg.kinds.length > 1 && (
         <div className="field" id="modal-kind-field">
           <label>{t('类型')}</label>
-          <div className="seg-group kind-pick" role="radiogroup" aria-label={t('类型')}>
+          <div className="kind-pick" role="radiogroup" aria-label={t('类型')}>
             {KIND_OPTIONS.filter((k) => cfg.kinds!.includes(k.kind)).map((k) => (
               <button
                 key={k.kind}
                 type="button"
                 role="radio"
                 aria-checked={kind === k.kind}
-                className={'seg-item' + (kind === k.kind ? ' active' : '')}
+                className={'kind-item' + (kind === k.kind ? ' active' : '')}
                 data-testid={`modal-kind-${k.kind}`}
                 onClick={() => setKind(k.kind)}
               >
-                <span dangerouslySetInnerHTML={{ __html: icon(k.icon, { size: 14 }) }} />
-                {t(k.label)}
+                <span className="kind-ic" dangerouslySetInnerHTML={{ __html: icon(k.icon, { size: 14 }) }} />
+                <span className="kind-label">{t(k.label)}</span>
               </button>
             ))}
           </div>

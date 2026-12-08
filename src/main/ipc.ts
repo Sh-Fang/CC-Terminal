@@ -1,6 +1,6 @@
 import { app, BrowserWindow as BrowserWindowClass, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { existsSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { request as httpsRequest } from 'node:https'
 import { request as httpRequest } from 'node:http'
 import { createPty, killPty, killPtyAndWait, resizePty, shellPids, writePty } from './pty-manager'
@@ -368,6 +368,38 @@ export function registerPtyIpc(
       title: t('选择路径'),
       properties: ['openDirectory', 'createDirectory'],
       defaultPath: typeof defaultPath === 'string' && defaultPath ? defaultPath : undefined
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    return res.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:pickFile', async (_e, defaultPath?: string) => {
+    const w = getWindow()
+    const raw = typeof defaultPath === 'string' ? defaultPath.trim() : ''
+    let defPath: string | undefined
+    if (raw) {
+      if (existsSync(raw)) {
+        defPath = raw
+      } else {
+        const parent = dirname(raw)
+        if (parent && parent !== raw && existsSync(parent)) {
+          defPath = parent
+        }
+      }
+    }
+    const isWin = process.platform === 'win32'
+    const res = await dialog.showOpenDialog(w ?? (undefined as unknown as BrowserWindow), {
+      title: t('选择可执行文件'),
+      properties: ['openFile'],
+      defaultPath: defPath,
+      ...(isWin
+        ? {
+            filters: [
+              { name: t('可执行文件'), extensions: ['exe', 'cmd', 'bat', 'ps1', 'com'] },
+              { name: t('所有文件'), extensions: ['*'] }
+            ]
+          }
+        : {})
     })
     if (res.canceled || res.filePaths.length === 0) return null
     return res.filePaths[0]
