@@ -3,7 +3,7 @@ import type { UpdateActionResult, UpdateCheckResult, UpdateEvent } from '../shar
 import type { AgentKind, SessionSource, StoreOp, StoreSnapshot } from '../shared/store-types'
 import type { ForegroundInfo } from '../shared/foreground'
 import type { UsageSample } from '../shared/usage'
-import type { RemoteBrief, RemoteGroup, RemoteInfo } from '../shared/remote'
+import type { RemoteAction, RemoteActionResult, RemoteBrief, RemoteGroup, RemoteInfo } from '../shared/remote'
 
 export type {
   AgentKind,
@@ -195,10 +195,12 @@ export interface TermBridge {
   remoteRevoke(id: string): Promise<void>
   remotePushTabs(groups: RemoteGroup[]): void
   remotePushScreen(tabId: string, lines: string[]): void
+  remotePushActionResult(res: RemoteActionResult): void
   onRemoteBrief(cb: (b: RemoteBrief) => void): () => void
   onRemoteScreenReq(cb: (tabId: string) => void): () => void
   onRemoteResume(cb: (tabId: string) => void): () => void
   onRemoteWake(cb: (tabId: string) => void): () => void
+  onRemoteAction(cb: (action: RemoteAction) => void): () => void
   onSessionEvent(cb: (e: SessionEvent) => void): () => void
   onStateEvent(cb: (e: StateEvent) => void): () => void
   // 悬浮窗
@@ -319,6 +321,7 @@ const api: TermBridge = {
   remoteRevoke: (id) => ipcRenderer.invoke('remote:revoke', id),
   remotePushTabs: (groups) => ipcRenderer.send('remote:tabs', groups),
   remotePushScreen: (tabId, lines) => ipcRenderer.send('remote:screen', { tabId, lines }),
+  remotePushActionResult: (res) => ipcRenderer.send('remote:action-res', res),
   onRemoteBrief: (cb) => {
     const h = (_e: IpcRendererEvent, b: RemoteBrief) => cb(b)
     ipcRenderer.on('remote:brief', h)
@@ -338,6 +341,11 @@ const api: TermBridge = {
     const h = (_e: IpcRendererEvent, p: { tabId: string }) => cb(p.tabId)
     ipcRenderer.on('remote:wake', h)
     return () => ipcRenderer.off('remote:wake', h)
+  },
+  onRemoteAction: (cb) => {
+    const h = (_e: IpcRendererEvent, action: RemoteAction) => cb(action)
+    ipcRenderer.on('remote:action', h)
+    return () => ipcRenderer.off('remote:action', h)
   },
   onSessionEvent: (cb) => {
     const h = (_e: IpcRendererEvent, p: SessionEvent) => cb(p)

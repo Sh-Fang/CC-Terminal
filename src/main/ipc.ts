@@ -38,6 +38,7 @@ import { t } from './i18n'
 import { moveFloaterTo, pushCountsToFloater, setFloaterDragging, setFloaterEnabled, setFloaterFocusable } from './floater'
 import { sendToMain } from './windows'
 import {
+  pushActionResult,
   pushScreen,
   regenPair,
   remoteBrief,
@@ -49,7 +50,7 @@ import {
   setRemotePort,
   setRemoteTabs
 } from './remote/server'
-import type { RemoteGroup } from '../shared/remote'
+import type { RemoteActionResult, RemoteGroup } from '../shared/remote'
 
 function shouldDisableAutoupdate(): boolean {
   try { return loadSettings().disableAutoupdater } catch { return true }
@@ -357,6 +358,11 @@ export function registerPtyIpc(
   ipcMain.on('remote:screen', (_e, p: { tabId?: unknown; lines?: unknown }) => {
     if (typeof p?.tabId === 'string' && Array.isArray(p.lines)) {
       pushScreen(p.tabId, p.lines.filter((l): l is string => typeof l === 'string'))
+    }
+  })
+  ipcMain.on('remote:action-res', (_e, p: unknown) => {
+    if (p && typeof p === 'object') {
+      pushActionResult(p as RemoteActionResult)
     }
   })
 

@@ -952,7 +952,8 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 .remote-addr.active { border-color: var(--ink); color: var(--ink); }
 .remote-addr-kind { flex: 0 0 auto; font-size: 11px; color: var(--mute); }
 .remote-addr-url { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.remote-regen { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; }
+.remote-pair-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.remote-regen { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-top: 0; }
 .remote-regen .ic { display: grid; place-items: center; }
 .remote-devices { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
 .remote-empty { color: var(--mute); font-size: 12px; padding: 4px 0; }

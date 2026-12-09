@@ -1,23 +1,28 @@
-// 远程访问服务：同一端口上提供手机网页（http）和数据通道（WebSocket /ws）。
-// 开关关闭时不监听任何端口。手机先用一次性配对码换设备令牌，之后每次连接用令牌鉴权。
+// 远程访问服务：同一端口上提供网页（http）和数据通道（WebSocket /ws）。
+// 开关关闭时不监听任何端口。客户端先用一次性配对码换设备令牌，之后每次连接用令牌鉴权。
 import { randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { hostname, networkInterfaces } from 'node:os'
-import { extname, join, normalize, sep } from 'node:path'
+import { homedir, hostname, networkInterfaces } from 'node:os'
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import QRCode from 'qrcode'
 import { WebSocketServer, type WebSocket } from 'ws'
+import type { AgentKind } from '../../shared/store-types'
 import {
   REMOTE_PROTOCOL,
   type ClientMsg,
+  type RemoteAction,
+  type RemoteActionResult,
   type RemoteAddress,
   type RemoteBrief,
+  type RemoteDirEntry,
   type RemoteGroup,
   type RemoteInfo,
   type RemoteLook,
   type RemoteTab,
   type ServerMsg
 } from '../../shared/remote'
+import { isAgentAvailable } from '../claude-helper'
 import { writePty } from '../pty-manager'
 import { loadSettings } from '../settings'
 import { sendToMain } from '../windows'
@@ -25,7 +30,7 @@ import { addDevice, deviceByToken, loadRemoteConfig, normPort, removeDevice, sav
 import { ChatFeed } from './chat-feed'
 import { previewOf, prunePreviews } from './preview'
 
-/** 一条手机连接 */
+/** 一条远程连接 */
 interface Client {
   ws: WebSocket
   deviceId: string | null
@@ -38,18 +43,35 @@ interface Client {
 const PAIR_TTL_MS = 5 * 60 * 1000
 // 未鉴权的连接多久断开
 const AUTH_TIMEOUT_MS = 10 * 1000
+// 支持的全部智能体顺序
+const ALL_AGENTS: AgentKind[] = ['claude', 'codex', 'pi', 'agy']
+// 远程动作集合
+const ACTION_TYPES = new Set<string>([
+  'group.create',
+  'group.rename',
+  'group.close',
+  'tab.create',
+  'tab.rename',
+  'tab.close',
+  'tab.suspend',
+  'tab.reload',
+  'tab.launch',
+  'tab.switchSession'
+])
 
 let server: Server | null = null
 let wss: WebSocketServer | null = null
 let listenPort = 0
 let listenError: string | null = null
 const clients = new Set<Client>()
+// 等待桌面回执的远程动作发起方
+const pendingActions = new Map<string, Client>()
 let pair: { code: string; expiresAt: number } | null = null
-// 桌面推来的原始列表；发给手机的是补上摘要后的
+// 桌面推来的原始列表；发给客户端的是补上摘要后的
 let groups: RemoteGroup[] = []
 let groupsJson = '[]'
 let sent: RemoteGroup[] = []
-// 有手机在线时定期检查会话记录，摘要变了就重发列表
+// 有客户端在线时定期检查会话记录，摘要变了就重发列表
 const PREVIEW_MS = 3000
 let previewTimer: ReturnType<typeof setInterval> | null = null
 
@@ -79,7 +101,7 @@ function proxyDev(req: IncomingMessage, res: ServerResponse, base: string): void
   req.pipe(up)
 }
 
-/** 只放行手机页和它引用的资源 */
+/** 只放行远程页和它引用的资源 */
 function serveStatic(req: IncomingMessage, res: ServerResponse): void {
   const dev = process.env.ELECTRON_RENDERER_URL
   if (dev) {
@@ -122,7 +144,7 @@ function isTailscaleIp(ip: string): boolean {
   return a === 100 && b >= 64 && b <= 127
 }
 
-// 虚拟网卡（虚拟机、WSL、容器）的地址手机连不上，不列出来
+// 虚拟网卡（虚拟机、WSL、容器）的地址局域网连不上，不列出来
 const VIRTUAL_NIC = /vEthernet|VirtualBox|VMware|Hyper-V|WSL|docker|vmnet|veth|br-|Loopback|Bluetooth/i
 // 网卡名看不出来时按 MAC 前缀认：VirtualBox、VMware、Hyper-V、TAP 类 VPN（深信服、OpenVPN 等）
 const VIRTUAL_MAC = /^(0a:00:27|08:00:27|00:50:56|00:0c:29|00:05:69|00:15:5d|00:ff:)/i
@@ -145,6 +167,54 @@ function addresses(port: number): RemoteAddress[] {
     }
   }
   return [...lan, ...ts]
+}
+
+// ─── 目录浏览 ─────────────────────────────
+/** Windows 枚举可用盘符 */
+function windowsDrives(): string[] {
+  if (process.platform !== 'win32') {
+    return []
+  }
+  const out: string[] = []
+  for (let code = 65; code <= 90; code++) {
+    const root = `${String.fromCharCode(code)}:\\`
+    try {
+      if (existsSync(root)) {
+        out.push(root)
+      }
+    } catch {
+      // 跳过无权限或未就绪盘符
+    }
+  }
+  return out
+}
+
+/** 列出指定路径下的子目录，供远程新建分组挑选目录 */
+function listDirectories(reqId: string, rawPath?: string): ServerMsg {
+  const settings = loadSettings()
+  const fallback = settings.lastUsedCwd || settings.defaults.cwd || homedir()
+  const target = resolve(rawPath && rawPath.trim() ? rawPath.trim() : fallback)
+  const drives = process.platform === 'win32' ? windowsDrives() : undefined
+  try {
+    const entries = readdirSync(target, { withFileTypes: true })
+    const dirs: RemoteDirEntry[] = []
+    for (const ent of entries) {
+      if (!ent.isDirectory()) {
+        continue
+      }
+      if (ent.name.startsWith('$') || ent.name === 'System Volume Information') {
+        continue
+      }
+      dirs.push({ name: ent.name, path: join(target, ent.name) })
+    }
+    dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    const up = dirname(target)
+    const parent = up && up !== target ? up : null
+    return { t: 'fs.list', reqId, path: target, parent, dirs, drives }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return { t: 'fs.list', reqId, path: target, parent: null, dirs: [], drives, error: msg }
+  }
 }
 
 // ─── 推送 ─────────────────────────────
@@ -196,7 +266,7 @@ function enrich(): RemoteGroup[] {
   return out
 }
 
-/** 重新补摘要，有变化才发给手机 */
+/** 重新补摘要，有变化才发给客户端 */
 function broadcastTabs(tabsChanged: boolean): void {
   if (authed().length === 0) {
     return
@@ -215,7 +285,7 @@ function broadcastTabs(tabsChanged: boolean): void {
   }
 }
 
-/** 有手机在线时才轮询摘要 */
+/** 有客户端在线时才轮询摘要 */
 function syncPreviewTimer(): void {
   const want = authed().length > 0
   if (want && !previewTimer) {
@@ -227,7 +297,7 @@ function syncPreviewTimer(): void {
   }
 }
 
-/** 桌面渲染层推来的标签页列表；有变化才转发给手机 */
+/** 桌面渲染层推来的标签页列表；有变化才转发给客户端 */
 export function setRemoteTabs(next: RemoteGroup[]): void {
   const json = JSON.stringify(next)
   if (json === groupsJson) {
@@ -243,14 +313,14 @@ function look(): RemoteLook {
   return { app: s.appTheme, term: s.terminal.theme }
 }
 
-/** 桌面改了设置：外观变了就通知手机 */
+/** 桌面改了设置：外观变了就通知客户端 */
 export function remoteSettingsChanged(): void {
   for (const c of authed()) {
     send(c, { t: 'look', look: look() })
   }
 }
 
-/** 屏幕快照推给订阅了该标签页的手机 */
+/** 屏幕快照推给订阅了该标签页的客户端 */
 export function pushScreen(tabId: string, lines: string[]): void {
   for (const c of authed()) {
     if (c.screenTab === tabId) {
@@ -259,11 +329,23 @@ export function pushScreen(tabId: string, lines: string[]): void {
   }
 }
 
+/** 桌面执行完远程动作后的回执，回发给发起该动作的客户端 */
+export function pushActionResult(res: RemoteActionResult): void {
+  if (!res.reqId) {
+    return
+  }
+  const c = pendingActions.get(res.reqId)
+  pendingActions.delete(res.reqId)
+  if (c) {
+    send(c, { t: 'action.res', ...res })
+  }
+}
+
 // 屏幕快照节流：pty 有输出后最多每 SCREEN_MS 向桌面要一次
-const SCREEN_MS = 300
+const SCREEN_MS = 120
 const screenTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-/** pty 有输出：若有手机订阅了这个标签页的屏幕，节流后向桌面要一份快照 */
+/** pty 有输出：若有客户端订阅了这个标签页的屏幕，节流后向桌面要一份快照 */
 export function remotePtyData(ptyId: number): void {
   if (clients.size === 0) {
     return
@@ -283,7 +365,7 @@ export function remotePtyData(ptyId: number): void {
   }
 }
 
-/** 手机打开了一个还没起终端的标签页（启动后桌面没点开过）：让桌面把它拉起来 */
+/** 客户端打开了一个还没起终端的标签页（启动后桌面没点开过）：让桌面把它拉起来 */
 function wake(tab: RemoteTab): void {
   if (tab.ptyId == null) {
     sendToMain('remote:wake', { tabId: tab.id })
@@ -294,7 +376,10 @@ function wake(tab: RemoteTab): void {
 function onReady(c: Client, deviceId: string): void {
   c.deviceId = deviceId
   touchDevice(deviceId)
-  send(c, { t: 'ready', lang: loadSettings().language, host: hostname(), look: look() })
+  const settings = loadSettings()
+  const agents = ALL_AGENTS.filter((a) => isAgentAvailable(a))
+  const defaultCwd = settings.lastUsedCwd || settings.defaults.cwd || homedir()
+  send(c, { t: 'ready', lang: settings.language, host: hostname(), look: look(), agents, defaultCwd })
   sent = enrich()
   send(c, { t: 'tabs', groups: sent })
   syncPreviewTimer()
@@ -316,6 +401,9 @@ function onMessage(c: Client, raw: string): void {
     const tab = findTab(msg.tabId)
     if (tab?.ptyId != null && typeof msg.data === 'string') {
       writePty(tab.ptyId, msg.data)
+      if (c.chat && c.chat.tabId === tab.id) {
+        c.chat.poke()
+      }
     }
   } else if (msg.t === 'chat.open') {
     const tab = findTab(msg.tabId)
@@ -343,6 +431,16 @@ function onMessage(c: Client, raw: string): void {
       sendToMain('remote:screen-req', { tabId: tab.id })
       wake(tab)
     }
+  } else if (msg.t === 'fs.list') {
+    if (typeof msg.reqId === 'string') {
+      send(c, listDirectories(msg.reqId, typeof msg.path === 'string' ? msg.path : undefined))
+    }
+  } else if (ACTION_TYPES.has(msg.t)) {
+    const action = msg as RemoteAction
+    if (typeof action.reqId === 'string' && action.reqId) {
+      pendingActions.set(action.reqId, c)
+    }
+    sendToMain('remote:action', action)
   } else {
   }
 }
@@ -390,6 +488,11 @@ function onConnection(ws: WebSocket): void {
     clearTimeout(timer)
     c.chat?.close()
     clients.delete(c)
+    for (const [reqId, owner] of pendingActions) {
+      if (owner === c) {
+        pendingActions.delete(reqId)
+      }
+    }
     if (c.deviceId) {
       touchDevice(c.deviceId)
       notifyDesktop()
@@ -406,6 +509,7 @@ function stop(): void {
     c.ws.terminate()
   }
   clients.clear()
+  pendingActions.clear()
   syncPreviewTimer()
   wss?.close()
   wss = null
@@ -480,15 +584,19 @@ export async function remoteInfo(base?: string): Promise<RemoteInfo> {
   }))
   const listening = !!server && listenPort === cfg.port
   const addrs = listening ? addresses(cfg.port) : []
+  let pairCode: string | null = null
   let pairUrl: string | null = null
   let pairSvg: string | null = null
   let pairExpiresAt: number | null = null
-  if (listening && addrs.length > 0) {
+  if (listening) {
     const p = freshPair()
-    const host = addrs.find((a) => a.url === base)?.url ?? addrs[0].url
-    pairUrl = `${host}/#pair=${p.code}`
-    pairSvg = await QRCode.toString(pairUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+    pairCode = p.code
     pairExpiresAt = p.expiresAt
+    if (addrs.length > 0) {
+      const host = addrs.find((a) => a.url === base)?.url ?? addrs[0].url
+      pairUrl = `${host}/#pair=${p.code}`
+      pairSvg = await QRCode.toString(pairUrl, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+    }
   }
   return {
     enabled: cfg.enabled,
@@ -496,6 +604,7 @@ export async function remoteInfo(base?: string): Promise<RemoteInfo> {
     listening,
     error: listenError,
     addresses: addrs,
+    pairCode,
     pairUrl,
     pairSvg,
     pairExpiresAt,

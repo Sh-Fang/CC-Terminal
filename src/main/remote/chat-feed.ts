@@ -1,6 +1,6 @@
-// 一部手机打开的一个对话视图：找到标签页当前会话的记录文件，解码后分页发送，
-// 之后盯着文件增量读取，把新增或改动的消息推过去。标签页换了会话（如 /clear）就整页重发。
-import { closeSync, openSync, readFileSync, readSync, statSync, unwatchFile, watchFile } from 'node:fs'
+// 一个远程连接打开的对话视图：找到标签页当前会话的记录文件，解码后分页发送，
+// 之后事件监听文件变更增量读取，把新增或改动的消息推过去。标签页换了会话（如 /clear）就整页重发。
+import { closeSync, openSync, readFileSync, readSync, statSync, unwatchFile, watch, watchFile, type FSWatcher } from 'node:fs'
 import { StringDecoder } from 'node:string_decoder'
 import type { RemoteTab, ServerMsg } from '../../shared/remote'
 import { findSessionJsonl } from '../claude-paths'
@@ -11,9 +11,14 @@ import { TranscriptDecoder } from './transcript'
 
 // 每页消息数
 const PAGE = 50
-// 记录文件轮询间隔；还没找到文件时的重试间隔
-const POLL_MS = 700
-const RETRY_MS = 2000
+// fs.watch 事件合并防抖
+const WATCH_DEBOUNCE_MS = 50
+// 兜底 stat 轮询间隔（防止个别平台上 fs.watch 漏事件）
+const FALLBACK_POLL_MS = 2000
+// 新会话记录文件尚未创建时的初始重试间隔与最大快速重试次数
+const FAST_RETRY_MS = 400
+const SLOW_RETRY_MS = 1500
+const FAST_RETRY_LIMIT = 20
 
 export class ChatFeed {
   private sessionId: string | null = null
@@ -23,8 +28,12 @@ export class ChatFeed {
   private offset = 0
   private rest = ''
   private utf8 = new StringDecoder('utf8')
+  private watcher: FSWatcher | null = null
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private listener: (() => void) | null = null
   private retry: ReturnType<typeof setTimeout> | null = null
+  private pokeTimer: ReturnType<typeof setTimeout> | null = null
+  private retryCount = 0
   private closed = false
 
   constructor(
@@ -40,6 +49,7 @@ export class ChatFeed {
       this.sendPage(before, true)
       return
     }
+    this.retryCount = 0
     this.load()
   }
 
@@ -47,8 +57,30 @@ export class ChatFeed {
   onTabsChanged(): void {
     const tab = this.lookup(this.tabId)
     if (tab && tab.sessionId !== this.sessionId) {
+      this.retryCount = 0
       this.load()
     }
+  }
+
+  /** 收到用户输入后主动触发一次快速增量检查 */
+  poke(): void {
+    if (this.closed) {
+      return
+    }
+    if (this.pokeTimer) {
+      clearTimeout(this.pokeTimer)
+    }
+    this.pokeTimer = setTimeout(() => {
+      this.pokeTimer = null
+      if (this.closed) {
+        return
+      }
+      if (this.path) {
+        this.readMore(this.path)
+      } else {
+        this.load()
+      }
+    }, 120)
   }
 
   close(): void {
@@ -61,10 +93,36 @@ export class ChatFeed {
       clearTimeout(this.retry)
       this.retry = null
     }
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer)
+      this.debounceTimer = null
+    }
+    if (this.pokeTimer) {
+      clearTimeout(this.pokeTimer)
+      this.pokeTimer = null
+    }
+    if (this.watcher) {
+      try {
+        this.watcher.close()
+      } catch {
+        // 忽略关闭 watcher 时的系统句柄异常
+      }
+      this.watcher = null
+    }
     if (this.path && this.listener) {
       unwatchFile(this.path, this.listener)
     }
     this.listener = null
+  }
+
+  private scheduleRead(path: string): void {
+    if (this.closed || path !== this.path || this.debounceTimer) {
+      return
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null
+      this.readMore(path)
+    }, WATCH_DEBOUNCE_MS)
   }
 
   private load(): void {
@@ -88,9 +146,11 @@ export class ChatFeed {
     }
     if (!this.path) {
       this.send({ t: 'chat.page', tabId: this.tabId, sessionId: this.sessionId, messages: [], before: null, older: false })
-      // 新会话的记录文件要等第一条消息才创建，过一会儿再找
+      // 新会话的记录文件要等第一条消息才创建，前几次快速重试以便首条消息尽早出现
       if (tab?.agent && this.sessionId && !this.closed) {
-        this.retry = setTimeout(() => this.load(), RETRY_MS)
+        this.retryCount++
+        const delay = this.retryCount <= FAST_RETRY_LIMIT ? FAST_RETRY_MS : SLOW_RETRY_MS
+        this.retry = setTimeout(() => this.load(), delay)
       }
       return
     }
@@ -108,8 +168,21 @@ export class ChatFeed {
     this.decoder.feed(this.split(this.utf8.write(buf)))
     this.sendPage(this.decoder.messages.length, false)
     const path = this.path
+    // 优先用系统事件监听，毫秒级感知新写入
+    try {
+      this.watcher = watch(path, () => this.scheduleRead(path))
+      this.watcher.on('error', () => {
+        if (this.watcher) {
+          this.watcher.close()
+          this.watcher = null
+        }
+      })
+    } catch {
+      this.watcher = null
+    }
+    // 保留低频 stat 轮询兜底
     this.listener = () => this.readMore(path)
-    watchFile(path, { interval: POLL_MS }, this.listener)
+    watchFile(path, { interval: FALLBACK_POLL_MS }, this.listener)
   }
 
   /** 把新读到的文字切成整行，末尾的半行留到下次 */

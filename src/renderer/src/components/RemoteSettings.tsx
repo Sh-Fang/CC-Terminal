@@ -16,6 +16,17 @@ export function RemoteSettings(props: { active: boolean }) {
   const [base, setBase] = useState<string | undefined>(undefined)
   const [port, setPort] = useState('')
   const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState<'' | 'url' | 'code'>('')
+
+  const copyText = (kind: 'url' | 'code', val: string | null): void => {
+    if (!val) {
+      return
+    }
+    void navigator.clipboard.writeText(val).then(() => {
+      setCopied(kind)
+      window.setTimeout(() => setCopied((cur) => (cur === kind ? '' : cur)), 1500)
+    })
+  }
 
   const reload = async (b = base): Promise<void> => {
     const next = await window.term.remoteInfo(b)
@@ -127,20 +138,52 @@ export function RemoteSettings(props: { active: boolean }) {
                     </button>
                   )
                 })}
-                <button
-                  type="button"
-                  className="btn btn-secondary remote-regen"
-                  data-testid="remote-regen"
-                  title={t('换一个新的配对码，旧二维码作废')}
-                  onClick={() => void regen()}
-                >
-                  <span
-                    className="ic"
-                    data-testid="remote-regen-ic"
-                    dangerouslySetInnerHTML={{ __html: icon('rotate-cw', { size: 13 }) }}
-                  />
-                  {t('重新生成')}
-                </button>
+                <div className="remote-pair-actions" data-testid="remote-pair-actions">
+                  {info.pairUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary remote-regen"
+                      data-testid="remote-copy-url"
+                      onClick={() => copyText('url', info.pairUrl)}
+                    >
+                      <span
+                        className="ic"
+                        data-testid="remote-copy-url-ic"
+                        dangerouslySetInnerHTML={{ __html: icon('copy', { size: 13 }) }}
+                      />
+                      {copied === 'url' ? t('已复制') : t('复制链接')}
+                    </button>
+                  )}
+                  {info.pairCode && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary remote-regen"
+                      data-testid="remote-copy-code"
+                      onClick={() => copyText('code', info.pairCode)}
+                    >
+                      <span
+                        className="ic"
+                        data-testid="remote-copy-code-ic"
+                        dangerouslySetInnerHTML={{ __html: icon('copy', { size: 13 }) }}
+                      />
+                      {copied === 'code' ? t('已复制') : t('复制配对码')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary remote-regen"
+                    data-testid="remote-regen"
+                    title={t('换一个新的配对码，旧二维码作废')}
+                    onClick={() => void regen()}
+                  >
+                    <span
+                      className="ic"
+                      data-testid="remote-regen-ic"
+                      dangerouslySetInnerHTML={{ __html: icon('rotate-cw', { size: 13 }) }}
+                    />
+                    {t('重新生成')}
+                  </button>
+                </div>
               </div>
             </div>
           )}

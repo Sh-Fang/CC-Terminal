@@ -24,7 +24,7 @@ import { bump } from './state/store'
 import type { GroupView, HistoryEntry, QuickGroup, QuickItem } from './app-types'
 import type { AgentKind, StoreOp, StoreSnapshot, TabRec } from '../../shared/store-types'
 import type { ForegroundInfo, ForegroundProgram } from '../../shared/foreground'
-import type { RemoteBrief, RemoteGroup, RemotePreview } from '../../shared/remote'
+import type { RemoteAction, RemoteBrief, RemoteGroup, RemotePreview } from '../../shared/remote'
 
 export type { GroupView, HistoryEntry, QuickGroup, QuickItem } from './app-types'
 
@@ -137,32 +137,161 @@ function remoteTermPreview(tab: TerminalTab): RemotePreview | null {
   return null
 }
 
-function pushRemoteTabs(): void {
-  if (!remoteEnabled || remoteTimer != null) {
+function buildRemoteGroups(): RemoteGroup[] {
+  return groups.map((g) => ({
+    id: g.id,
+    name: g.name,
+    cwd: g.cwd,
+    tabs: g.tabs
+      .flatMap((x) => [x, ...(children.get(x.id) ?? [])])
+      .map((x) => ({
+        id: x.id,
+        name: x.name,
+        status: x.status ?? 'idle',
+        note: x.note,
+        fg: foregroundOf(x).program,
+        agent: remoteAgentOf(x),
+        sessionId: x.activeSessionId ?? null,
+        ptyId: x.ptyId,
+        suspended: awaitingResume.has(x.id),
+        child: isChildId(x.id),
+        sessions: x.sessions.slice(0, 20).map((s) => ({
+          id: s.sessionId,
+          title: sessionTitleIn(x, s),
+          agent: s.agent,
+          at: s.lastTs ? Date.parse(s.lastTs) || null : null
+        })),
+        preview: remoteAgentOf(x) ? null : remoteTermPreview(x)
+      }))
+  }))
+}
+
+function pushRemoteTabs(immediate = false): void {
+  if (!remoteEnabled) {
+    return
+  }
+  if (immediate) {
+    if (remoteTimer != null) {
+      window.clearTimeout(remoteTimer)
+      remoteTimer = null
+    }
+    window.term.remotePushTabs(buildRemoteGroups())
+    return
+  }
+  if (remoteTimer != null) {
     return
   }
   remoteTimer = window.setTimeout(() => {
     remoteTimer = null
-    const out: RemoteGroup[] = groups.map((g) => ({
-      id: g.id,
-      name: g.name,
-      tabs: g.tabs
-        .flatMap((x) => [x, ...(children.get(x.id) ?? [])])
-        .map((x) => ({
-          id: x.id,
-          name: x.name,
-          status: x.status ?? 'idle',
-          note: x.note,
-          fg: foregroundOf(x).program,
-          agent: remoteAgentOf(x),
-          sessionId: x.activeSessionId ?? null,
-          ptyId: x.ptyId,
-          child: isChildId(x.id),
-          preview: remoteAgentOf(x) ? null : remoteTermPreview(x)
-        }))
-    }))
-    window.term.remotePushTabs(out)
+    window.term.remotePushTabs(buildRemoteGroups())
   }, 150)
+}
+
+/** 远程发起的管理动作：复用桌面端既有操作并回传结果 */
+async function handleRemoteAction(action: RemoteAction): Promise<void> {
+  const reply = (ok: boolean, extra: { groupId?: string; tabId?: string; error?: string } = {}): void => {
+    pushRemoteTabs(true)
+    if (action.reqId) {
+      window.term.remotePushActionResult({ reqId: action.reqId, ok, ...extra })
+    }
+  }
+  if (action.t === 'group.create') {
+    const cwd = normalizeCwd(action.cwd || '')
+    if (!cwd || !(await window.term.pathExists(cwd))) {
+      reply(false, { error: t('路径不存在：{0}', cwd || action.cwd || '') })
+      return
+    }
+    const name = action.name?.trim() || basenameOfPath(cwd) || cwd
+    const gid = await createGroup(name, cwd)
+    const kind: NewTabKind = action.kind ?? 'terminal'
+    const tab = await createTab(gid, action.tabName?.trim() || 'A', kind)
+    await openNewTab(tab)
+    rememberCwd(cwd)
+    reply(true, { groupId: gid, tabId: tab?.id })
+  } else if (action.t === 'group.rename') {
+    const g = findGroup(action.groupId)
+    const name = action.name?.trim()
+    if (!g || !name) {
+      reply(false, { error: t('分组不存在') })
+      return
+    }
+    await op({ op: 'renameGroup', id: g.id, name })
+    reply(true, { groupId: g.id })
+  } else if (action.t === 'group.close') {
+    const g = findGroup(action.groupId)
+    if (!g) {
+      reply(false, { error: t('分组不存在') })
+      return
+    }
+    const ids = g.tabs.map((x) => x.id)
+    await closeTabsNow(ids)
+    const idx = groups.indexOf(g)
+    if (idx >= 0) {
+      groups.splice(idx, 1)
+    }
+    await op({ op: 'closeGroup', id: g.id })
+    reply(true, { groupId: g.id })
+  } else if (action.t === 'tab.create') {
+    const g = findGroup(action.groupId)
+    if (!g) {
+      reply(false, { error: t('分组不存在') })
+      return
+    }
+    const nm = action.name?.trim() || String.fromCharCode(65 + g.tabs.length)
+    const kind: NewTabKind = action.kind ?? 'terminal'
+    const tab = await createTab(g.id, nm, kind)
+    await openNewTab(tab)
+    reply(true, { groupId: g.id, tabId: tab?.id })
+  } else if (action.t === 'tab.rename') {
+    const hit = findTab(action.tabId)
+    if (!hit || !action.name?.trim()) {
+      reply(false, { error: t('标签不存在') })
+      return
+    }
+    renameTab(hit.tab.id, action.name)
+    reply(true, { tabId: hit.tab.id })
+  } else if (action.t === 'tab.close') {
+    const hit = findTab(action.tabId)
+    if (!hit) {
+      reply(false, { error: t('标签不存在') })
+      return
+    }
+    if (isChildId(action.tabId)) {
+      closeChild(action.tabId)
+    } else {
+      await closeTabsNow([action.tabId])
+    }
+    reply(true, { tabId: action.tabId })
+  } else if (action.t === 'tab.suspend') {
+    await doSuspendTab(action.tabId)
+    reply(true, { tabId: action.tabId })
+  } else if (action.t === 'tab.reload') {
+    await doReloadTab(action.tabId)
+    reply(true, { tabId: action.tabId })
+  } else if (action.t === 'tab.launch') {
+    const hit = findTab(action.tabId)
+    if (!hit) {
+      reply(false, { error: t('标签不存在') })
+      return
+    }
+    activateTab(hit.tab.id)
+    for (let i = 0; i < 50 && hit.tab.ptyId == null; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    await launchAgentInTab(hit.tab.id, action.agent)
+    reply(true, { tabId: hit.tab.id })
+  } else if (action.t === 'tab.switchSession') {
+    const hit = findTab(action.tabId)
+    if (!hit) {
+      reply(false, { error: t('标签不存在') })
+      return
+    }
+    activateTab(hit.tab.id)
+    await switchSession(action.sessionId)
+    reply(true, { tabId: hit.tab.id })
+  } else {
+    reply(false, { error: 'unknown action' })
+  }
 }
 
 // 手机上或右键菜单点「恢复会话」：在电脑上切到这个标签页，等 PTY 起来后照启动画面的按钮拉起智能体；
@@ -206,10 +335,10 @@ function setRemoteEnabled(b: RemoteBrief): void {
 }
 
 // 统一刷新入口：bump 触发订阅 rev 的组件重渲染，悬浮窗计数、远程访问一并跟着刷。
-function refreshUI(): void {
+function refreshUI(immediateRemote = false): void {
   bump()
   pushFloaterCounts()
-  pushRemoteTabs()
+  pushRemoteTabs(immediateRemote)
 }
 
 function applySettingsToAll(): void {
@@ -2043,6 +2172,7 @@ export async function initApp(): Promise<void> {
   window.term.onRemoteBrief(setRemoteEnabled)
   void window.term.remoteBrief().then(setRemoteEnabled)
   window.term.onRemoteResume((tabId) => void resumeTab(tabId))
+  window.term.onRemoteAction((action) => void handleRemoteAction(action))
   // 手机打开了启动后还没点开过的标签页：在电脑上切过去，终端照常拉起
   window.term.onRemoteWake((tabId) => {
     if (lazyTabs.has(tabId)) {
@@ -2115,7 +2245,7 @@ export async function initApp(): Promise<void> {
       ctx.tab.status = 'error'
       ctx.tab.note = errorNote(ev.errorKind, ev.message)
       if (ev.tabId === downgradeTabId) clearDowngradeTimer()
-      refreshUI()
+      refreshUI(true)
       return
     }
     // 外部 hook 不许把 done/attention 盖成 idle——降级是渲染层倒计时的独占权；
@@ -2132,7 +2262,7 @@ export async function initApp(): Promise<void> {
     // 状态变了 → 重置该 tab 之前未触发的降级；若仍是当前 tab 且新态需降级，重启倒计时
     if (ev.tabId === downgradeTabId) clearDowngradeTimer()
     if (activeTabId === ev.tabId) maybeStartDowngrade(ev.tabId, ev.state)
-    refreshUI()
+    refreshUI(true)
   })
 
   // 查看降级的焦点门（见 maybeStartDowngrade 注释）
