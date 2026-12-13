@@ -1408,6 +1408,37 @@ export function suspendTab(tabId: string): void {
   })
 }
 
+/** 返回分组内当前可挂起的智能体标签 */
+function suspendableTabsOf(group: Group): TerminalTab[] {
+  return group.tabs.filter(
+    (tab) => tab.autoLaunchCC && !awaitingResume.has(tab.id) && !reloadingTabs.has(tab.id)
+  )
+}
+
+/** 挂起分组内所有未挂起的智能体会话 */
+export function suspendGroup(groupId: string): void {
+  const g = findGroup(groupId)
+  if (!g) return
+  const targets = suspendableTabsOf(g)
+  if (targets.length === 0) return
+  const busyCount = busyCountOf(targets)
+  const run = (): void => {
+    const latest = findGroup(groupId)
+    if (!latest) return
+    void Promise.all(suspendableTabsOf(latest).map((tab) => doSuspendTab(tab.id)))
+  }
+  if (busyCount === 0) {
+    run()
+    return
+  }
+  confirmDialog({
+    title: t('挂起分组「{0}」的所有会话？', g.name),
+    message: t('其中 <b>{0}</b> 个标签正在运行或待决策，挂起会中断正在进行的回合。', busyCount),
+    okLabel: t('挂起'),
+    onOk: run
+  })
+}
+
 export function reloadTab(tabId: string): void {
   const ctx = findTab(tabId)
   if (!ctx) return
@@ -1618,10 +1649,14 @@ export async function switchSession(sessionId: string): Promise<void> {
 export function openGroupCtx(groupId: string, x: number, y: number): void {
   const g = findGroup(groupId)
   if (!g) return
+  const canSuspend = suspendableTabsOf(g).length > 0
   showCtxMenu(
     [
       { label: t('新建标签'), icon: icon('plus'), act: () => promptNewTabInGroup(g.id) },
       { label: t('重命名分组'), icon: icon('edit'), act: () => renameGroup(g.id) },
+      ...(canSuspend
+        ? [{ label: t('挂起分组所有会话'), icon: icon('memory-stick'), act: () => suspendGroup(g.id) }]
+        : []),
       { sep: true },
       { label: t('关闭分组'), icon: icon('close'), danger: true, act: () => closeGroup(g.id) }
     ],
