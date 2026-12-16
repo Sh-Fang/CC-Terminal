@@ -715,7 +715,7 @@ function armLaunchQuiet(w: LaunchWatch): void {
 
 // 即将起 PTY / 重启 PTY 时先盖上启动画面：会自动拉起智能体的盖智能体的，其余盖 shell 的
 function beginLaunchScreenIfAuto(tab: TerminalTab): void {
-  awaitingResume.delete(tab.id)
+  if (awaitingResume.delete(tab.id)) refreshUI()
   launchAborted.delete(tab.id)
   if (!tab.autoLaunchCC) {
     beginShellScreen(tab)
@@ -737,6 +737,7 @@ async function launchCC(tab: TerminalTab, shell?: ForegroundProgram, pick?: Agen
   if (awaitingResume.has(tab.id)) {
     if (pick == null) return
     awaitingResume.delete(tab.id)
+    refreshUI()
   }
   if (!tab.autoLaunchCC || tab.ptyId == null || launchAborted.delete(tab.id)) {
     endLaunchScreen(tab.id)
@@ -1409,10 +1410,15 @@ export function suspendTab(tabId: string): void {
 }
 
 /** 返回分组内当前可挂起的智能体标签 */
-function suspendableTabsOf(group: Group): TerminalTab[] {
+function suspendableTabsOf(group: Pick<Group, 'tabs'>): TerminalTab[] {
   return group.tabs.filter(
     (tab) => tab.autoLaunchCC && !awaitingResume.has(tab.id) && !reloadingTabs.has(tab.id)
   )
+}
+
+/** 分组内是否存在活动中的智能体会话 */
+export function hasActiveSessions(group: GroupView): boolean {
+  return suspendableTabsOf(group).length > 0
 }
 
 /** 挂起分组内所有未挂起的智能体会话 */

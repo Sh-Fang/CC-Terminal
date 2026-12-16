@@ -37,7 +37,8 @@ import {
   locateActiveTab,
   moveTabWithinGroup,
   setTabDragData,
-  getChildren
+  getChildren,
+  hasActiveSessions
 } from '../controller'
 
 const ORDER: Record<TabStatus, number> = { error: 4, attention: 3, done: 2, busy: 1, idle: 0 }
@@ -359,6 +360,7 @@ export function Sidebar() {
 
   const renderGroup = (g: GroupView) => {
     const gs = groupStatus(g)
+    const active = hasActiveSessions(g)
     const cwdTitle = g.cwd ? g.cwd : t('使用用户主目录')
     const markCls =
       dropMark && dropMark.id === g.id ? (dropMark.before ? ' drop-before' : ' drop-after') : ''
@@ -389,7 +391,11 @@ export function Sidebar() {
             className="group-caret"
             dangerouslySetInnerHTML={{ __html: icon('chevron-down', { size: 12, stroke: 2.4 }) }}
           />
-          <span className="group-folder" dangerouslySetInnerHTML={{ __html: icon('folder') }} />
+          <span
+            className="group-folder"
+            data-active={active ? 'true' : 'false'}
+            dangerouslySetInnerHTML={{ __html: icon(active ? 'folder-filled' : 'folder') }}
+          />
           <div className="group-meta">
             <div className="group-name" title={cwdTitle}>{g.name}</div>
           </div>
