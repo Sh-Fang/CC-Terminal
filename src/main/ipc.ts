@@ -21,6 +21,7 @@ import {
   versionFromPath as verFromPath
 } from './cc-versions'
 import { ensureHookAssets, type HookPaths } from './hook-assets'
+import { resetTabState } from './state-events'
 import { readSessionMeta } from './jsonl-reader'
 import { loadSettings, saveSettings, type Settings } from './settings'
 import { applyDisableAutoupdater, readUserEnv } from './sys-env'
@@ -289,6 +290,8 @@ export function registerPtyIpc(
     try { return existsSync(p) } catch { return false }
   })
 
+  const ptyTabMap = new Map<number, string>()
+
   ipcMain.handle(
     'pty:create',
     (_e, opts: { cols?: number; rows?: number; cwd?: string; tabId?: string; freshEnv?: boolean }) => {
@@ -302,14 +305,17 @@ export function registerPtyIpc(
       }
       const env: Record<string, string> = {}
       const hp = getHookPaths()
+      const validTabId = opts?.tabId && /^[\w-]+$/.test(opts.tabId) ? opts.tabId : null
       if (opts?.tabId) {
         env.TERMINAL_TAB_ID = opts.tabId
         env.TERMINAL_EVENTS_DIR = hp.eventsDir
         env.TERMINAL_STATE_DIR = hp.stateDir
         env.TERMINAL_AGY_PROBE = hp.agyProbeJs
-        // 新建 PTY 时清掉上次 Antigravity 探针缓存，确保本次启动/恢复正常上报 SessionStart
-        if (/^[\w-]+$/.test(opts.tabId)) {
-          try { rmSync(join(hp.stateDir, `${opts.tabId}.agy.state`), { force: true }) } catch {}
+        // 新建 PTY 时清掉上次的探针缓存与活动事件流，确保本轮会话从干净状态起步
+        if (validTabId) {
+          try { rmSync(join(hp.stateDir, `${validTabId}.agy.state`), { force: true }) } catch {}
+          try { rmSync(join(hp.stateDir, `${validTabId}.jsonl`), { force: true }) } catch {}
+          resetTabState(validTabId)
         }
       }
       if (shouldDisableAutoupdate()) {
@@ -329,8 +335,16 @@ export function registerPtyIpc(
           pokeForeground()
           remotePtyData(sid)
         },
-        (sid, exitCode) => sendToMain('pty:exit', { id: sid, exitCode })
+        (sid, exitCode) => {
+          const tid = ptyTabMap.get(sid)
+          if (tid) {
+            ptyTabMap.delete(sid)
+            resetTabState(tid)
+          }
+          sendToMain('pty:exit', { id: sid, exitCode })
+        }
       )
+      if (validTabId) ptyTabMap.set(id, validTabId)
       return id
     }
   )
@@ -431,12 +445,14 @@ export function registerPtyIpc(
     killPty(p.id)
   })
 
-  // 删掉标签页的状态文件
+  // 删掉标签页的状态文件并重置主进程活动状态机
   ipcMain.on('state:clear', (_e, p: { tabId: string }) => {
     if (!p || typeof p.tabId !== 'string' || !/^[\w-]+$/.test(p.tabId)) return
     const dir = getHookPaths().stateDir
     try { rmSync(join(dir, `${p.tabId}.json`), { force: true }) } catch {}
+    try { rmSync(join(dir, `${p.tabId}.jsonl`), { force: true }) } catch {}
     try { rmSync(join(dir, `${p.tabId}.agy.state`), { force: true }) } catch {}
+    resetTabState(p.tabId)
   })
 
   // 重新加载标签：等旧 PTY 真退出再建新的（避免两个 cc 同时 --resume 同一会话）

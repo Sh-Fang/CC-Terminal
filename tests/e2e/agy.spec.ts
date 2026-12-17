@@ -65,8 +65,13 @@ function writeFakeAgySession(agyHome: string, sessionId: string, title: string, 
 }
 
 /** 写一个模拟 agy 的可执行脚本：校验 --resume / --settings 并按 agy 的方式触发 title.command */
-function writeMockAgyBin(dir: string): string {
+function writeMockAgyBin(dir: string, steps?: Array<{ delayMs: number; payload: Record<string, unknown> }>): string {
   const jsPath = join(dir, 'mock-agy.cjs')
+  const timeline = steps ?? [
+    { delayMs: 250, payload: { agent_state: 'working' } },
+    { delayMs: 600, payload: { agent_state: 'working', tool_confirmation_pending: true } },
+    { delayMs: 1000, payload: { agent_state: 'idle', tool_confirmation_pending: false } }
+  ]
   const script = `
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -88,9 +93,10 @@ function fire(payload) {
 const base = { cwd: process.cwd(), session_id: resumeId, conversation_id: resumeId };
 fire({ ...base, session_id: '', conversation_id: '', agent_state: 'authenticating' });
 fire({ ...base, agent_state: 'idle' });
-setTimeout(() => fire({ ...base, agent_state: 'working' }), 250);
-setTimeout(() => fire({ ...base, agent_state: 'working', tool_confirmation_pending: true }), 600);
-setTimeout(() => fire({ ...base, agent_state: 'idle', tool_confirmation_pending: false }), 1000);
+const timeline = ${JSON.stringify(timeline)};
+for (const step of timeline) {
+  setTimeout(() => fire({ ...base, ...step.payload }), step.delayMs);
+}
 // 保持存活等待测试结束
 setInterval(() => {}, 10000);
 `
@@ -162,6 +168,52 @@ test('Antigravity 设置页与 --settings 探针上报会话和状态流转', as
       { timeout: 10_000 }
     )
     .toBe('Agy Mock Title|hello antigravity')
+})
+
+test('Antigravity 主会话空闲但子 agent 仍在运行时保持 busy，全部完成后才转 done', async ({ launch }) => {
+  const sessionId = '33333333-4444-4555-8666-777777777777'
+  const agyHome = freshDir('agy-sub-home')
+  const binDir = freshDir('agy-sub-bin')
+  const mockBin = writeMockAgyBin(binDir, [
+    { delayMs: 250, payload: { agent_state: 'working', subagents: [{ name: 'worker-1', status: 'running' }] } },
+    // 主会话派完子 agent 后切回 idle，但子 agent 仍在 running -> 应保持 busy
+    { delayMs: 550, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'running' }] } },
+    // 1.8s 后子 agent 完成 -> 进入收敛窗口，随后落到 done
+    { delayMs: 1800, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'completed' }] } }
+  ])
+  const cwd = workDir()
+  writeFakeAgySession(agyHome, sessionId, 'Agy Subagent Title', 'spawn worker')
+
+  const h = await launch({
+    env: { ANTIGRAVITY_CLI_HOME: agyHome },
+    settings: { agyPath: mockBin, agyDangerousSkipPermissions: true },
+    store: buildStore({
+      groups: [
+        {
+          id: 'g_agy_sub',
+          name: 'AgySub',
+          cwd,
+          tabs: [{ id: 't_agy_sub', name: 'AgySub', kind: 'agy', stack: [sessionId] }]
+        }
+      ],
+      sessions: [{ id: sessionId, agent: 'agy' }]
+    })
+  })
+  const { page } = h
+
+  await launchScreen(page, 't_agy_sub').locator('.launch-action').click()
+  await expect
+    .poll(() => tabIcon(page, 't_agy_sub').getAttribute('class'), { timeout: 15_000 })
+    .toContain('st-busy')
+
+  // 主会话在 550ms 已发 idle，但子 agent 要到 1800ms 才完成；中间阶段仍应维持 busy
+  await page.waitForTimeout(700)
+  await expect(tabIcon(page, 't_agy_sub')).toHaveClass(/\bst-busy\b/)
+
+  // 子 agent 完成后收敛到 done
+  await expect
+    .poll(() => tabIcon(page, 't_agy_sub').getAttribute('class'), { timeout: 15_000 })
+    .toContain('st-done')
 })
 
 test('真实 Antigravity CLI 恢复会话后上报会话 id 并识别前台程序', async ({ launch }) => {

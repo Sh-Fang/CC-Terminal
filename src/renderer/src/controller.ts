@@ -2245,6 +2245,7 @@ export async function initApp(): Promise<void> {
       if (tab && tab.status === 'busy') {
         tab.status = 'idle'
         tab.note = undefined
+        window.term.clearTabState(tab.id)
       }
     }
     refreshUI()

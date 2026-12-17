@@ -70,12 +70,12 @@ process.stdin.on('end', () => {
 });
 `
 
-// 状态 hook（node）：先写 .tmp 再 rename 避免 watcher 读到半截 JSON。
-// cc 版 dir 走 argv[2]、state 走 argv[3]；Codex 版 dir 取 env、state 走 argv[2]
-const stateProbeSource = (dirExpr: string, stateExpr: string): string => `// CC Terminal · 状态 hook
+// 状态 hook（node）：以追加式 jsonl 上报标准活动信号，避免并发子 agent 覆盖同一状态文件。
+// cc 版 dir 走 argv[2]、action 走 argv[3]；Codex 版 dir 取 env、action 走 argv[2]
+const stateProbeSource = (dirExpr: string, actionExpr: string): string => `// CC Terminal · 状态 hook
 const fs = require('fs'); const path = require('path');
 const dir = ${dirExpr};
-const state = ${stateExpr} || 'idle';
+const action = ${actionExpr} || 'idle';
 const tab = process.env.TERMINAL_TAB_ID || '';
 let raw = '';
 process.stdin.setEncoding('utf8');
@@ -84,22 +84,46 @@ process.stdin.on('error', () => {});
 process.stdin.on('end', () => {
   try {
     if (!dir || !tab) return;
-    let msg = null; let errorKind = null;
+    let msg = undefined; let errorKind = undefined; let agentId = ''; let activeSubagentIds = undefined;
     if (raw) {
       try {
         const j = JSON.parse(raw);
-        if (j && typeof j.message === 'string') msg = j.message;
-        // StopFailure 不带 message：错误文案在 last_assistant_message，错误分类在 error
-        else if (j && typeof j.last_assistant_message === 'string') msg = j.last_assistant_message;
-        if (j && typeof j.error === 'string') errorKind = j.error;
+        if (j && typeof j === 'object') {
+          if (typeof j.message === 'string') msg = j.message;
+          // StopFailure 不带 message：错误文案在 last_assistant_message，错误分类在 error
+          else if (typeof j.last_assistant_message === 'string') msg = j.last_assistant_message;
+          if (typeof j.error === 'string') errorKind = j.error;
+          if (typeof j.agent_id === 'string') agentId = j.agent_id.trim();
+          if (Array.isArray(j.background_tasks)) {
+            activeSubagentIds = j.background_tasks
+              .filter((t) => t && t.type === 'subagent' && typeof t.id === 'string' && t.id && (t.status === 'running' || t.status === 'pending'))
+              .map((t) => t.id);
+          }
+        }
       } catch (e) {}
     }
-    const obj = { state: state, message: msg, errorKind: errorKind, ts: new Date().toISOString() };
+    const ts = new Date().toISOString();
+    let row = null;
+    if (action === 'subagent_start') {
+      if (!agentId) return;
+      row = { kind: 'subagent_start', agentId: agentId, ts: ts };
+    } else if (action === 'subagent_stop') {
+      if (!agentId) return;
+      row = { kind: 'subagent_stop', agentId: agentId, ts: ts };
+      if (activeSubagentIds) row.activeSubagentIds = activeSubagentIds;
+    } else if (action === 'interrupt') {
+      row = { kind: 'interrupt', ts: ts };
+    } else if (action === 'busy' && agentId) {
+      // 子 agent 内部工具调用不污染主回合状态，只保活该子 agent
+      row = { kind: 'subagent_start', agentId: agentId, ts: ts };
+    } else if (action === 'attention' && agentId) {
+      row = { kind: 'subagent_attention', agentId: agentId, message: msg, ts: ts };
+    } else {
+      row = { kind: 'main', state: action, message: msg, errorKind: errorKind, ts: ts };
+      if (action === 'done' && activeSubagentIds) row.activeSubagentIds = activeSubagentIds;
+    }
     try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
-    const out = path.join(dir, tab + '.json');
-    const tmp = out + '.' + process.pid + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
-    fs.renameSync(tmp, out);
+    fs.appendFileSync(path.join(dir, tab + '.jsonl'), JSON.stringify(row) + '\\n', 'utf8');
   } catch (e) {}
 });
 `
@@ -107,7 +131,7 @@ process.stdin.on('end', () => {
 // Pi 扩展：启动时用 -e 传入，不写入用户的 ~/.pi 配置。
 // session_start 上报会话 id，agent_start / agent_settled 切换运行状态。
 const piExtensionSource = `// CC Terminal · Pi 扩展
-import { mkdirSync, appendFileSync, writeFileSync, renameSync } from 'node:fs';
+import { mkdirSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const eventsDir = process.env.TERMINAL_EVENTS_DIR || '';
@@ -126,10 +150,8 @@ function writeState(state) {
   if (!stateDir || !tab) return;
   try {
     mkdirSync(stateDir, { recursive: true });
-    const out = join(stateDir, tab + '.json');
-    const tmp = out + '.' + process.pid + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ state: state, message: null, errorKind: null, ts: new Date().toISOString() }), 'utf8');
-    renameSync(tmp, out);
+    const row = { kind: 'main', state: state, ts: new Date().toISOString() };
+    appendFileSync(join(stateDir, tab + '.jsonl'), JSON.stringify(row) + '\\n', 'utf8');
   } catch (e) {}
 }
 
@@ -155,9 +177,8 @@ export default function (pi) {
 `
 
 // Antigravity 探针：由 agy --settings 的 title.command 触发，不修改用户的 ~/.gemini 配置。
-// stdin 收到完整状态 JSON（conversation_id / agent_state / tool_confirmation_pending 等）；
-// 用 stateDir/<tab>.agy.state 记录上一次的会话与上报状态（非 .json 后缀，StateEventWatcher 忽略），
-// 仅在变化时追加 session-events 或原子写 session-state。不输出 stdout，始终 exit 0。
+// stdin 收到完整状态 JSON（conversation_id / agent_state / subagents / tool_confirmation_pending 等）；
+// 用 stateDir/<tab>.agy.state 记录上一次的会话与快照签名，仅在变化时追加 session-events 或标准快照信号。
 const agyProbeSource = `// CC Terminal · Antigravity 探针
 const fs = require('fs'); const path = require('path');
 const eventsDir = process.env.TERMINAL_EVENTS_DIR || '';
@@ -173,7 +194,7 @@ process.stdin.on('end', () => {
     const j = JSON.parse(raw);
     if (!j || typeof j !== 'object') return;
     const cacheFile = stateDir ? path.join(stateDir, tab + '.agy.state') : '';
-    let prev = { sid: '', rawState: '', reported: '' };
+    let prev = { sid: '', sig: '' };
     if (cacheFile) {
       try { prev = Object.assign(prev, JSON.parse(fs.readFileSync(cacheFile, 'utf8'))); } catch (e) {}
     }
@@ -183,7 +204,15 @@ process.stdin.on('end', () => {
       : (typeof j.session_id === 'string' ? j.session_id : '');
     const cwd = typeof j.cwd === 'string' ? j.cwd : '';
     const rawState = typeof j.agent_state === 'string' ? j.agent_state : '';
-    const pendingConfirm = j.tool_confirmation_pending === true;
+    const subs = Array.isArray(j.subagents) ? j.subagents : [];
+    let activeSubagents = 0;
+    let subWaiting = false;
+    for (let i = 0; i < subs.length; i++) {
+      const st = subs[i] && subs[i].status;
+      if (st === 'running' || st === 'waiting') activeSubagents++;
+      if (st === 'waiting') subWaiting = true;
+    }
+    const attention = j.tool_confirmation_pending === true || rawState === 'reviewing' || subWaiting;
     const now = new Date().toISOString();
 
     let nextSid = prev.sid;
@@ -196,36 +225,33 @@ process.stdin.on('end', () => {
       }
     }
 
-    let nextReported = prev.reported;
-    let emitState = null;
-    if (pendingConfirm || rawState === 'reviewing') {
-      emitState = 'attention';
-    } else if (rawState === 'working' || rawState === 'tool_use') {
-      emitState = 'busy';
-    } else if (rawState === 'error') {
-      emitState = 'error';
-    } else if (rawState === 'idle') {
-      if (prev.reported === 'busy' || prev.reported === 'attention') {
-        emitState = 'done';
-      } else if (!prev.reported) {
-        nextReported = 'idle';
+    let mainState = '';
+    if (rawState === 'reviewing') mainState = 'attention';
+    else if (rawState === 'working' || rawState === 'tool_use') mainState = 'busy';
+    else if (rawState === 'error') mainState = 'error';
+    else if (rawState === 'idle') mainState = 'idle';
+
+    let nextSig = prev.sig;
+    if (mainState && stateDir) {
+      const sig = mainState + '|' + activeSubagents + '|' + (attention ? 1 : 0);
+      if (sig !== prev.sig) {
+        nextSig = sig;
+        const row = {
+          kind: 'snapshot',
+          mainState: mainState,
+          activeSubagents: activeSubagents,
+          attention: attention,
+          ts: now
+        };
+        try { fs.mkdirSync(stateDir, { recursive: true }); } catch (e) {}
+        fs.appendFileSync(path.join(stateDir, tab + '.jsonl'), JSON.stringify(row) + '\\n', 'utf8');
       }
     }
 
-    if (emitState && emitState !== prev.reported && stateDir) {
-      nextReported = emitState;
-      const obj = { state: emitState, message: null, errorKind: null, ts: now };
-      try { fs.mkdirSync(stateDir, { recursive: true }); } catch (e) {}
-      const out = path.join(stateDir, tab + '.json');
-      const tmp = out + '.' + process.pid + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
-      fs.renameSync(tmp, out);
-    }
-
-    if (cacheFile && (nextSid !== prev.sid || rawState !== prev.rawState || nextReported !== prev.reported)) {
+    if (cacheFile && (nextSid !== prev.sid || nextSig !== prev.sig)) {
       try { fs.mkdirSync(stateDir, { recursive: true }); } catch (e) {}
       const tmp = cacheFile + '.' + process.pid + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ sid: nextSid, rawState: rawState, reported: nextReported }), 'utf8');
+      fs.writeFileSync(tmp, JSON.stringify({ sid: nextSid, sig: nextSig }), 'utf8');
       fs.renameSync(tmp, cacheFile);
     }
   } catch (e) {}
@@ -447,6 +473,12 @@ export function ensureHookAssets(): HookPaths {
       PostToolUse: [
         { matcher: '', hooks: [stateCmd('busy')] }
       ],
+      SubagentStart: [
+        { matcher: '', hooks: [stateCmd('subagent_start')] }
+      ],
+      SubagentStop: [
+        { matcher: '', hooks: [stateCmd('subagent_stop')] }
+      ],
       Notification: [
         { matcher: 'permission_prompt', hooks: [stateCmd('attention')] },
         { matcher: 'elicitation_dialog', hooks: [stateCmd('attention')] }
@@ -526,7 +558,10 @@ function writeCodexProfile(nodePath: string): void {
     entry('UserPromptSubmit', stateJs, 'busy'),
     entry('PostToolUse', stateJs, 'busy'),
     entry('PermissionRequest', stateJs, 'attention'),
-    entry('Stop', stateJs, 'done')
+    entry('SubagentStart', stateJs, 'subagent_start'),
+    entry('SubagentStop', stateJs, 'subagent_stop'),
+    entry('Stop', stateJs, 'done'),
+    entry('Interrupt', stateJs, 'interrupt')
   ].join('\n')
   writeFileSync(join(home, `${CODEX_PROFILE}.config.toml`), toml, 'utf8')
 }
