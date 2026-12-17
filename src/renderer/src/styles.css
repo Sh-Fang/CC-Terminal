@@ -344,7 +344,8 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 .group-head:hover { background: var(--canvas-soft-2); }
 .group-caret { color: var(--mute); transition: transform 0.15s; flex: 0 0 12px; display: grid; place-items: center; }
 .group.collapsed .group-caret { transform: rotate(-90deg); }
-.group-folder { flex: 0 0 14px; color: var(--cyan-deep); display: grid; place-items: center; transition: color 0.12s; }
+.group-folder { flex: 0 0 14px; color: var(--cyan-deep); display: grid; place-items: center; transition: color 0.12s, opacity 0.12s; }
+.group-folder[data-active='false'] { color: var(--mute); opacity: 0.45; }
 .group-meta { min-width: 0; flex: 1; }
 .group-name {
   font-size: 13px; font-weight: 600; letter-spacing: -0.2px; color: var(--ink);

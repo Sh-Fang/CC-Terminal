@@ -394,7 +394,7 @@ export function Sidebar() {
           <span
             className="group-folder"
             data-active={active ? 'true' : 'false'}
-            dangerouslySetInnerHTML={{ __html: icon(active ? 'folder-filled' : 'folder') }}
+            dangerouslySetInnerHTML={{ __html: icon('folder') }}
           />
           <div className="group-meta">
             <div className="group-name" title={cwdTitle}>{g.name}</div>
