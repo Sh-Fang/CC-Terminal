@@ -197,6 +197,13 @@ export class TerminalTab {
       scrollback: opts.settings.terminal.scrollback,
       allowProposedApi: true,
       theme: themeForPreset(opts.settings.terminal.theme),
+      // OSC 8 超链接不走 xterm 默认的 window.confirm 确认框，和普通链接一样直接交给系统浏览器
+      linkHandler: {
+        activate: (event, uri) => {
+          event.preventDefault()
+          void window.term.openExternal(uri)
+        }
+      },
       // windowsPty 让 xterm 按 ConPTY 语义处理换行/reflow；仅 Windows 需要，其它平台设了反而不对
       ...(window.term.platform === 'win32'
         ? { windowsPty: { backend: 'conpty' as const } }
