@@ -233,13 +233,13 @@ export function midEllipsis(s: string, max = 24): string {
 }
 
 export function statusLabel(s?: string): string {
-  const v = ({ busy: '运行中', attention: '需要你决策', done: '完成，待查看', idle: '空闲', error: '出错' } as Record<string, string>)[
+  const v = ({ busy: '运行中', 'sub-running': 'sub运行中', attention: '需要你决策', done: '完成，待查看', idle: '空闲', error: '出错' } as Record<string, string>)[
     s || 'idle'
   ]
   return t(v || '空闲')
 }
 export function statusShort(s?: string): string {
-  const v = ({ busy: '运行中', attention: '待决策', done: '待查看', error: '错误' } as Record<string, string>)[s || 'idle']
+  const v = ({ busy: '运行中', 'sub-running': 'sub运行中', attention: '待决策', done: '待查看', error: '错误' } as Record<string, string>)[s || 'idle']
   return v ? t(v) : ''
 }
 

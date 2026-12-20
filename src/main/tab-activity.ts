@@ -163,7 +163,7 @@ export class TabActivityTracker {
       entry.settleTimer = null
       if (this.hasAttention(entry)) return
       if (entry.mainState === 'busy' || this.activeSubagentCount(entry) > 0) return
-      if (entry.emitted === 'busy' || entry.emitted === 'attention') {
+      if (entry.emitted === 'busy' || entry.emitted === 'attention' || entry.emitted === 'sub-running') {
         this.send(tabId, entry, 'done', entry.pendingDoneMessage, undefined, entry.pendingDoneTs)
       }
     }, this.settleMs)
@@ -207,8 +207,8 @@ export class TabActivityTracker {
       }
       if (this.activeSubagentCount(entry) > 0) {
         this.clearSettle(entry)
-        if (entry.emitted !== 'busy') {
-          this.send(tabId, entry, 'busy', undefined, undefined, sig.ts)
+        if (entry.emitted !== 'sub-running') {
+          this.send(tabId, entry, 'sub-running', undefined, undefined, sig.ts)
         }
         return
       }
@@ -234,8 +234,9 @@ export class TabActivityTracker {
     const clearedAttention = entry.attentionSubagentIds.delete(id)
     this.clearSettle(entry)
     if (this.hasAttention(entry)) return
-    if (clearedAttention || entry.emitted !== 'busy') {
-      this.send(tabId, entry, 'busy', undefined, undefined, sig.ts)
+    const next: TabStatus = entry.mainState === 'busy' ? 'busy' : 'sub-running'
+    if (clearedAttention || entry.emitted !== next) {
+      this.send(tabId, entry, next, undefined, undefined, sig.ts)
     }
   }
 
@@ -270,13 +271,19 @@ export class TabActivityTracker {
     }
 
     if (this.hasAttention(entry)) return
-    if (entry.mainState === 'busy' || this.activeSubagentCount(entry) > 0) {
+    if (entry.mainState === 'busy') {
       if (entry.emitted !== 'busy') {
         this.send(tabId, entry, 'busy', undefined, undefined, sig.ts)
       }
       return
     }
-    if (entry.emitted === 'busy' || entry.emitted === 'attention') {
+    if (this.activeSubagentCount(entry) > 0) {
+      if (entry.emitted !== 'sub-running') {
+        this.send(tabId, entry, 'sub-running', undefined, undefined, sig.ts)
+      }
+      return
+    }
+    if (entry.emitted === 'busy' || entry.emitted === 'attention' || entry.emitted === 'sub-running') {
       this.scheduleSubagentDone(tabId, entry, sig.ts)
     }
   }
@@ -305,7 +312,7 @@ export class TabActivityTracker {
       return
     }
 
-    if (sig.mainState === 'busy' || nextSubs > 0) {
+    if (sig.mainState === 'busy') {
       this.clearSettle(entry)
       if (entry.emitted !== 'busy') {
         this.send(tabId, entry, 'busy', sig.message, undefined, sig.ts)
@@ -313,8 +320,16 @@ export class TabActivityTracker {
       return
     }
 
+    if (nextSubs > 0) {
+      this.clearSettle(entry)
+      if (entry.emitted !== 'sub-running') {
+        this.send(tabId, entry, 'sub-running', undefined, undefined, sig.ts)
+      }
+      return
+    }
+
     // mainState === 'idle' && nextSubs === 0
-    if (entry.emitted === 'busy' || entry.emitted === 'attention') {
+    if (entry.emitted === 'busy' || entry.emitted === 'attention' || entry.emitted === 'sub-running') {
       // 主回合早已空闲、刚才是最后一个子 agent 结束 → 短暂合并窗口避免交接闪烁
       if (prevMain === 'idle' && prevSubs > 0) {
         this.scheduleSubagentDone(tabId, entry, sig.ts)
@@ -335,7 +350,7 @@ export class TabActivityTracker {
     entry.attentionSubagentIds.clear()
     entry.snapshotSubagents = 0
     entry.snapshotAttention = false
-    if (entry.emitted === 'busy' || entry.emitted === 'attention') {
+    if (entry.emitted === 'busy' || entry.emitted === 'attention' || entry.emitted === 'sub-running') {
       this.send(tabId, entry, 'idle', undefined, undefined, sig.ts)
     }
   }

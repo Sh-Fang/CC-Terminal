@@ -4,6 +4,7 @@ import type { AgentKind } from '../../../shared/store-types'
 import type { RemoteDirEntry, RemoteGroup, RemoteTab, RemoteTabKind } from '../../../shared/remote'
 import { setLanguage, t } from '../i18n'
 import { icon } from '../svg-icons'
+import { statusGradientId, statusIconHtml } from '../lib/status-icon'
 import { conn, type ConnState } from './conn'
 import { applyLook } from './look'
 import { TabPage } from './TabPage'
@@ -12,7 +13,7 @@ import { fgIcon, previewLine, relTime, statusText } from './ui'
 // 置顶的状态：需要关注、出错
 const PINNED = new Set(['attention', 'error'])
 // 这几种状态在摘要位置直接显示状态文字
-const LOUD = new Set(['busy', 'attention', 'error'])
+const LOUD = new Set(['busy', 'sub-running', 'attention', 'error'])
 
 const KIND_LABEL: Record<RemoteTabKind, string> = {
   terminal: '终端',
@@ -121,7 +122,9 @@ function TabRow(props: {
       <span
         className={`rm-fg st-${tab.status}`}
         data-testid={`${props.testId}-fg`}
-        dangerouslySetInnerHTML={{ __html: icon(fgIcon(tab.fg), { size: 18 }) }}
+        dangerouslySetInnerHTML={{
+          __html: statusIconHtml(icon(fgIcon(tab.fg), { size: 18 }), tab.status, statusGradientId('rm-fg', tab.id))
+        }}
       />
       <span className="rm-row-main" data-testid={`${props.testId}-main`}>
         <span className="rm-row-top" data-testid={`${props.testId}-top`}>

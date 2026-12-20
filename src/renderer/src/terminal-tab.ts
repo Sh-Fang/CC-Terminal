@@ -41,7 +41,7 @@ export interface SessionRecord {
   lastTs?: string
 }
 
-export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error'
+export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error' | 'sub-running'
 
 // 调试开关：devtools 里执行 `window.__termDebug = true` 打开，关闭时完全 no-op
 declare global { interface Window { __termDebug?: boolean; __termDebugDataChars?: number } }

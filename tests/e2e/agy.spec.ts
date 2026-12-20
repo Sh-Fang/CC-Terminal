@@ -170,16 +170,16 @@ test('Antigravity 设置页与 --settings 探针上报会话和状态流转', as
     .toBe('Agy Mock Title|hello antigravity')
 })
 
-test('Antigravity 主会话空闲但子 agent 仍在运行时保持 busy，全部完成后才转 done', async ({ launch }) => {
+test('Antigravity 主会话空闲但子 agent 仍在运行时显示 sub 运行中，全部完成后才转 done', async ({ launch }) => {
   const sessionId = '33333333-4444-4555-8666-777777777777'
   const agyHome = freshDir('agy-sub-home')
   const binDir = freshDir('agy-sub-bin')
   const mockBin = writeMockAgyBin(binDir, [
     { delayMs: 250, payload: { agent_state: 'working', subagents: [{ name: 'worker-1', status: 'running' }] } },
-    // 主会话派完子 agent 后切回 idle，但子 agent 仍在 running -> 应保持 busy
-    { delayMs: 550, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'running' }] } },
-    // 1.8s 后子 agent 完成 -> 进入收敛窗口，随后落到 done
-    { delayMs: 1800, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'completed' }] } }
+    // 主会话派完子 agent 后切回 idle，但子 agent 仍在 running -> 进入 sub 运行中中间态
+    { delayMs: 3000, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'running' }] } },
+    // 7s 后子 agent 完成 -> 进入收敛窗口，随后落到 done
+    { delayMs: 7000, payload: { agent_state: 'idle', subagents: [{ name: 'worker-1', status: 'completed' }] } }
   ])
   const cwd = workDir()
   writeFakeAgySession(agyHome, sessionId, 'Agy Subagent Title', 'spawn worker')
@@ -206,9 +206,13 @@ test('Antigravity 主会话空闲但子 agent 仍在运行时保持 busy，全�
     .poll(() => tabIcon(page, 't_agy_sub').getAttribute('class'), { timeout: 15_000 })
     .toContain('st-busy')
 
-  // 主会话在 550ms 已发 idle，但子 agent 要到 1800ms 才完成；中间阶段仍应维持 busy
-  await page.waitForTimeout(700)
-  await expect(tabIcon(page, 't_agy_sub')).toHaveClass(/\bst-busy\b/)
+  // 主会话在 3s 已发 idle，但子 agent 要到 7s 才完成；中间阶段应显示 sub 运行中
+  await expect
+    .poll(() => tabIcon(page, 't_agy_sub').getAttribute('class'), { timeout: 15_000 })
+    .toContain('st-sub-running')
+  const row = page.locator('.tab-row[data-t="t_agy_sub"]')
+  await expect(row.locator('.trow-badge')).toHaveText('sub运行中')
+  await expect(row.locator('.trow-badge')).toHaveClass(/\bbs-sub-running\b/)
 
   // 子 agent 完成后收敛到 done
   await expect

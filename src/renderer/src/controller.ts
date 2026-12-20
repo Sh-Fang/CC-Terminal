@@ -104,7 +104,7 @@ function pushFloaterCounts(): void {
       const st = t.status ?? 'idle'
       if (st === 'done') done++
       else if (st === 'attention') attention++
-      else if (st === 'busy') busy++
+      else if (st === 'busy' || st === 'sub-running') busy++
     }
   }
   window.term.floaterPush({ done, attention, busy, total })
@@ -1282,7 +1282,7 @@ async function closeTabsNow(ids: string[]): Promise<void> {
 }
 
 function busyCountOf(tabs: TerminalTab[]): number {
-  return tabs.filter((x) => x.status === 'busy' || x.status === 'attention').length
+  return tabs.filter((x) => x.status === 'busy' || x.status === 'sub-running' || x.status === 'attention').length
 }
 
 // 关闭下一层临时会话：只销毁终端，会话仍在父标签页的会话栈里
@@ -1397,7 +1397,7 @@ export function suspendTab(tabId: string): void {
   const ctx = findTab(tabId)
   if (!ctx) return
   const { tab } = ctx
-  if (tab.status !== 'busy' && tab.status !== 'attention') {
+  if (tab.status !== 'busy' && tab.status !== 'sub-running' && tab.status !== 'attention') {
     void doSuspendTab(tabId)
     return
   }
@@ -1454,7 +1454,7 @@ export function reloadTab(tabId: string): void {
   }
   const { tab } = ctx
   // 空闲的纯 shell 直接重来；正在跑东西（cc 回合中/待决策，或前台命令）先确认，重载会打断它
-  const busyish = tab.status === 'busy' || tab.status === 'attention'
+  const busyish = tab.status === 'busy' || tab.status === 'sub-running' || tab.status === 'attention'
   if (!busyish) {
     void doReloadTab(tabId)
     return
@@ -1686,7 +1686,7 @@ export function markTabViewed(tabId: string): void {
   const ctx = findTab(tabId)
   if (!ctx) return
   const s = ctx.tab.status
-  if (s === 'idle' || s === 'busy') return
+  if (s === 'idle' || s === 'busy' || s === 'sub-running') return
   ctx.tab.status = 'idle'
   ctx.tab.note = undefined
   if (downgradeTabId === tabId) clearDowngradeTimer()
@@ -2242,7 +2242,7 @@ export async function initApp(): Promise<void> {
     // 智能体退回提示符时还挂着「运行中」（如 Codex 请求出错不发 Stop）→ 降回空闲
     if (info.atPrompt && (prev?.program === 'claude' || prev?.program === 'codex' || prev?.program === 'pi' || prev?.program === 'agy')) {
       const tab = allTabs().find((t) => t.ptyId === id)
-      if (tab && tab.status === 'busy') {
+      if (tab && (tab.status === 'busy' || tab.status === 'sub-running')) {
         tab.status = 'idle'
         tab.note = undefined
         window.term.clearTabState(tab.id)

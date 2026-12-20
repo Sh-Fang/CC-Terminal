@@ -41,7 +41,7 @@ import {
   hasActiveSessions
 } from '../controller'
 
-const ORDER: Record<TabStatus, number> = { error: 4, attention: 3, done: 2, busy: 1, idle: 0 }
+const ORDER: Record<TabStatus, number> = { error: 5, attention: 4, 'sub-running': 3, busy: 2, done: 1, idle: 0 }
 
 // 分组头状态点取组内"最严重"的 tab 状态
 function groupStatus(g: GroupView): TabStatus {

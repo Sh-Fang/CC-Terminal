@@ -98,11 +98,17 @@
 }
 /* 深色下补偿少数写死的状态色（浅底深字 → 深底亮字），统一走 One Dark 色板 */
 :root[data-app-theme='dark'] .st-busy { color: #61afef; }
+:root[data-app-theme='dark'] .st-sub-running { color: #61afef; }
+:root[data-app-theme='dark'] .st-dot.st-sub-running { background: linear-gradient(90deg, #61afef 50%, #98c379 50%); }
 :root[data-app-theme='dark'] .st-done { color: #98c379; }
 :root[data-app-theme='dark'] .trow-badge.bs-busy { color: #61afef; }
+:root[data-app-theme='dark'] .trow-badge.bs-sub-running { color: #61afef; }
 :root[data-app-theme='dark'] .trow-badge.bs-done { color: #98c379; }
 :root[data-app-theme='dark'] .sp-busy { background: rgba(97, 175, 239, 0.14); color: #61afef; }
+:root[data-app-theme='dark'] .sp-sub-running { background: rgba(97, 175, 239, 0.14); color: #61afef; }
 :root[data-app-theme='dark'] .sp-done { background: rgba(152, 195, 121, 0.14); color: #98c379; }
+:root[data-app-theme='dark'] .sg-blue { stop-color: #61afef; }
+:root[data-app-theme='dark'] .sg-green { stop-color: #98c379; }
 :root[data-app-theme='dark'] .set-hint.ok,
 :root[data-app-theme='dark'] .cc-ver-hint.ok,
 :root[data-app-theme='dark'] .agent-avail.ok { color: #98c379; }
@@ -438,9 +444,14 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 }
 .st-idle { color: var(--hairline-strong); }
 .st-busy { color: #0070f3; }
+.st-sub-running { color: #0070f3; }
+.st-dot.st-sub-running { background: linear-gradient(90deg, #0070f3 50%, #2da44e 50%); }
 .st-attention { color: #f5a623; }
 .st-done { color: #2da44e; }
 .st-error { color: var(--error); }
+/* 子 Agent 运行中图标渐变：补丁把 svg 里的 currentColor 指向该渐变，蓝绿各占一半 */
+.sg-blue { stop-color: #0070f3; }
+.sg-green { stop-color: #2da44e; }
 .st-attention::after {
   content: '';
   position: absolute;
@@ -473,6 +484,7 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
 /* 行内重命名的编辑态样式统一收口在「inline rename」段（见 mg 区块附近） */
 .trow-badge { font-family: var(--mono); font-size: 10px; color: var(--mute); }
 .trow-badge.bs-busy { color: #0761d1; }
+.trow-badge.bs-sub-running { color: #0761d1; }
 .trow-badge.bs-attention { color: var(--warning-deep); font-weight: 600; }
 .trow-badge.bs-done { color: #1a7f37; font-weight: 500; }
 /* 标签备注：便签图标（状态点前），点开编辑弹窗，hover 圆角气泡预览 */
@@ -674,6 +686,7 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
   white-space: nowrap; flex: 0 0 auto;
 }
 .sp-busy { background: #e8f1ff; color: #0761d1; }
+.sp-sub-running { background: #e8f1ff; color: #0761d1; }
 .sp-attention { background: var(--warning-soft); color: var(--warning-deep); }
 .sp-done { background: #e6f4ea; color: #1a7f37; }
 .sp-error { background: #fde7e9; color: var(--error); }

@@ -394,6 +394,7 @@ export const I18N_EN: Record<string, string> = {
   '今天 {0}:{1}': 'Today {0}:{1}',
   '昨天 {0}:{1}': 'Yesterday {0}:{1}',
   '运行中': 'Running',
+  'sub运行中': 'sub running',
   '需要你决策': 'Needs your decision',
   '完成，待查看': 'Done, ready to review',
   '空闲': 'Idle',

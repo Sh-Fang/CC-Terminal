@@ -104,6 +104,8 @@ export function statusText(status: RemoteStatus): string {
   switch (status) {
     case 'busy':
       return t('运行中')
+    case 'sub-running':
+      return t('sub运行中')
     case 'attention':
       return t('需要你决策')
     case 'done':

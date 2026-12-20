@@ -2,6 +2,7 @@
 import type { TabStatus, TerminalTab } from '../terminal-tab'
 import type { ForegroundProgram } from '../../../shared/foreground'
 import { foregroundOf, suspendedAgentOf } from '../controller'
+import { statusGradientId, statusIconHtml } from '../lib/status-icon'
 import { icon } from '../svg-icons'
 
 const ICON_OF: Record<ForegroundProgram, Parameters<typeof icon>[0]> = {
@@ -18,13 +19,15 @@ export function FgIcon(props: { tab: TerminalTab; status: TabStatus; title: stri
   // 挂起的标签页显示要恢复的智能体，淡化，不带状态色
   const suspended = suspendedAgentOf(props.tab)
   const program = suspended ?? foregroundOf(props.tab).program
+  const html = icon(ICON_OF[program], { size: 14 })
+  const colored = statusIconHtml(html, props.status, statusGradientId('fg', props.testId))
   return (
     <span
       className={suspended ? 'fg-ic fg-suspended' : `fg-ic st-${props.status}`}
       title={props.title}
       data-fg={program}
       data-testid={props.testId}
-      dangerouslySetInnerHTML={{ __html: icon(ICON_OF[program], { size: 14 }) }}
+      dangerouslySetInnerHTML={{ __html: colored }}
     />
   )
 }

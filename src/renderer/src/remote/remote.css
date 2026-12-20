@@ -68,6 +68,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* 状态色 */
 .st-idle { color: var(--hairline-strong); }
 .st-busy { color: var(--st-busy); }
+.st-sub-running { color: var(--st-busy); }
+.rm-dot.st-sub-running { background: linear-gradient(90deg, var(--st-busy) 50%, var(--st-done) 50%); }
+.sg-blue { stop-color: var(--st-busy); }
+.sg-green { stop-color: var(--st-done); }
 .st-attention { color: var(--st-attention); }
 .st-done { color: var(--st-done); }
 .st-error { color: var(--error); }

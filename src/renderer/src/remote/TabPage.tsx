@@ -669,7 +669,7 @@ export function TabPage(props: {
   }
 
   const thinking = isAgent && view === 'chat' && (tab.status === 'busy' || waitUntil > Date.now())
-  const busyish = tab.status === 'busy' || tab.status === 'attention'
+  const busyish = tab.status === 'busy' || tab.status === 'sub-running' || tab.status === 'attention'
   const sessions = tab.sessions ?? []
 
   const runAction = async (fn: () => Promise<void>): Promise<void> => {

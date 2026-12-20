@@ -16,7 +16,7 @@ export type {
   StoreSnapshot
 }
 
-export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error'
+export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error' | 'sub-running'
 
 export interface SessionEvent {
   tabId: string

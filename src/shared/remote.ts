@@ -5,7 +5,7 @@ import type { ForegroundProgram } from './foreground'
 export const REMOTE_PROTOCOL = 1
 export const REMOTE_DEFAULT_PORT = 6768
 
-export type RemoteStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error'
+export type RemoteStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error' | 'sub-running'
 export type RemoteTabKind = 'terminal' | AgentKind
 
 /** 标签页会话栈里的单条会话摘要 */

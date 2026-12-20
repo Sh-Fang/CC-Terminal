@@ -3,9 +3,10 @@
 import type { SessionSource } from '../shared/store-types'
 
 export type { SessionSource }
-export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error'
+export type TabStatus = 'busy' | 'attention' | 'done' | 'idle' | 'error' | 'sub-running'
 
 export const SESSION_SOURCES: readonly SessionSource[] = ['startup', 'clear', 'compact', 'resume', 'fork']
+// 外部信号允许注入的主会话状态；sub-running 只由状态机在「主已完成、子仍在跑」时对外发出
 export const TAB_STATES: readonly TabStatus[] = ['busy', 'attention', 'done', 'idle', 'error']
 
 const SOURCE_SET = new Set<string>(SESSION_SOURCES)
