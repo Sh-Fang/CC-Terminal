@@ -238,11 +238,16 @@ export class TerminalTab {
       this.term.loadAddon(new Unicode11Addon())
     }
     this.term.unicode.activeVersion = '11'
+    // 仅匹配标准 ASCII URL 字符，避免把紧跟在链接后的中文、全角标点或框线字符并入链接
+    const urlRegex = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@$&+,;=%]*[A-Za-z0-9\-_/#@$&+=%]/i
     this.term.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        event.preventDefault()
-        void window.term.openExternal(uri)
-      })
+      new WebLinksAddon(
+        (event, uri) => {
+          event.preventDefault()
+          void window.term.openExternal(uri)
+        },
+        { urlRegex }
+      )
     )
 
     // 键盘 + 输出守卫 + OSC 处理不依赖 mount，构造期间挂上
