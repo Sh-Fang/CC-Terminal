@@ -4,6 +4,7 @@ import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isSessionSource } from './session-constants'
+import { isSameCwd } from '../shared/cwd'
 import type {
   AgentKind,
   GroupRec,
@@ -346,6 +347,29 @@ export function applyOp(o: StoreOp): StoreSnapshot {
       if (g) {
         g.tabIds = [...o.ids.filter((id) => g.tabIds.includes(id)), ...g.tabIds.filter((id) => !o.ids.includes(id))]
       }
+      break
+    }
+    case 'moveTab': {
+      const t = tabOf(o.tabId)
+      const dst = groupOf(o.targetGroupId)
+      if (!t || t.closedAt || !dst || dst.closed) {
+        return snapshot()
+      }
+      const src = groupOf(t.groupId)
+      if (!src || src.id === dst.id || !isSameCwd(src.cwd, dst.cwd, process.platform === 'win32')) {
+        return snapshot()
+      }
+      src.tabIds = src.tabIds.filter((id) => id !== t.id)
+      const nextIds = dst.tabIds.filter((id) => id !== t.id)
+      if (o.targetTabId && nextIds.includes(o.targetTabId)) {
+        const idx = nextIds.indexOf(o.targetTabId) + (o.before ? 0 : 1)
+        nextIds.splice(idx, 0, t.id)
+      } else {
+        nextIds.push(t.id)
+      }
+      dst.tabIds = nextIds
+      dst.collapsed = false
+      t.groupId = dst.id
       break
     }
     case 'closeTabs': {

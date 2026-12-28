@@ -22,6 +22,7 @@ export interface GroupSpec {
   name?: string
   cwd: string
   tabs: TabSpec[]
+  collapsed?: boolean
   closed?: boolean
 }
 
@@ -44,7 +45,7 @@ export function buildStore(spec: { groups: GroupSpec[]; sessions?: SessionSpec[]
       id: g.id,
       name: g.name ?? g.id,
       cwd: g.cwd,
-      collapsed: false,
+      collapsed: g.collapsed === true,
       tabIds: g.tabs.map((x) => x.id),
       closed: g.closed === true
     })

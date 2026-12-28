@@ -78,6 +78,7 @@ export type StoreOp =
   | { op: 'setAutoLaunch'; id: string; autoLaunchCC: boolean; agent?: AgentKind }
   | { op: 'setMemo'; id: string; memo: string | null }
   | { op: 'reorderTabs'; groupId: string; ids: string[] }
+  | { op: 'moveTab'; tabId: string; targetGroupId: string; targetTabId?: string; before?: boolean }
   | { op: 'closeTabs'; ids: string[] }
   | { op: 'reopenTab'; id: string; top?: string }
   | { op: 'setActiveTab'; id: string | null }

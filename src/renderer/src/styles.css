@@ -348,6 +348,11 @@ body.col-resizing * { cursor: col-resize !important; user-select: none !importan
   position: relative;
 }
 .group-head:hover { background: var(--canvas-soft-2); }
+/* 跨分组拖动标签悬停在可接收的目标分组标题上 */
+.group.tab-drop-target > .group-head {
+  background: color-mix(in srgb, var(--link) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--link);
+}
 .group-caret { color: var(--mute); transition: transform 0.15s; flex: 0 0 12px; display: grid; place-items: center; }
 .group.collapsed .group-caret { transform: rotate(-90deg); }
 .group-folder { flex: 0 0 14px; color: var(--cyan-deep); display: grid; place-items: center; transition: color 0.12s, opacity 0.12s; }

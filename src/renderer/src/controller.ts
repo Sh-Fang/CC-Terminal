@@ -23,6 +23,7 @@ import { setLanguage, t } from './i18n'
 import { bump } from './state/store'
 import type { GroupView, HistoryEntry, QuickGroup, QuickItem } from './app-types'
 import type { AgentKind, StoreOp, StoreSnapshot, TabRec } from '../../shared/store-types'
+import { isSameCwd, normalizeCwd as normalizeCwdShared } from '../../shared/cwd'
 import type { ForegroundInfo, ForegroundProgram } from '../../shared/foreground'
 import type { RemoteAction, RemoteBrief, RemoteGroup, RemotePreview } from '../../shared/remote'
 
@@ -492,9 +493,30 @@ function tabRec(id: string): TabRec | undefined {
   return store.tabs.find((t) => t.id === id)
 }
 
-// 主进程快照 → 运行中的分组/标签：名称、折叠、顺序、备注、会话栈全部以快照为准
+// 主进程快照 → 运行中的分组/标签：归属、名称、折叠、顺序、备注、会话栈全部以快照为准
 function applySnapshot(snap: StoreSnapshot): void {
   store = snap
+  // 先按快照迁移发生跨分组移动的标签，再在各分组内按 tabIds 排序
+  const groupById = new Map(groups.map((g) => [g.id, g]))
+  for (const g of groups) {
+    for (let i = g.tabs.length - 1; i >= 0; i--) {
+      const tab = g.tabs[i]
+      const tr = tabRec(tab.id)
+      if (!tr || tr.groupId === g.id) {
+        continue
+      }
+      const dst = groupById.get(tr.groupId)
+      if (!dst) {
+        continue
+      }
+      g.tabs.splice(i, 1)
+      dst.tabs.push(tab)
+      tab.cwd = dst.cwd
+      for (const c of children.get(tab.id) ?? []) {
+        c.cwd = dst.cwd
+      }
+    }
+  }
   for (const g of groups) {
     const rec = snap.groups.find((x) => x.id === g.id)
     if (!rec) continue
@@ -943,7 +965,10 @@ function buildTab(group: Group, opts: {
         tabRef.term.clearSelection()
         return true
       },
-      onRequestNewTab: () => promptNewTabInGroup(group.id),
+      onRequestNewTab: () => {
+        const curGroupId = findTab(id)?.group.id ?? group.id
+        promptNewTabInGroup(curGroupId)
+      },
       onRequestCloseSelf: () => closeTab(id),
       onPtyStarted: () => void launchCC(tabRef),
       onLaunchAbort: () => abortLaunch(tabRef),
@@ -1097,15 +1122,7 @@ export async function newGroup(): Promise<void> {
 
 // 路径统一成本机分隔符并去掉末尾分隔符；Windows 盘符大写，盘符根保留成 D:\
 function normalizeCwd(raw: string): string {
-  let p = raw.trim()
-  if (!p) return p
-  if (IS_WIN_PLATFORM) {
-    p = p.replace(/\//g, '\\').replace(/\\+$/, '').replace(/^[a-z]:/, (d) => d.toUpperCase())
-    return /^[A-Z]:$/.test(p) ? p + '\\' : p
-  } else {
-    p = p.replace(/\/+$/, '')
-    return p || '/'
-  }
+  return normalizeCwdShared(raw, IS_WIN_PLATFORM)
 }
 
 // 磁盘根（D:\ 等）没有"最后一段"，美化成「D 盘」
@@ -2143,7 +2160,7 @@ export function setTabDragData(e: { dataTransfer: DataTransfer | null }, tabId: 
   e.dataTransfer.setData(TAB_DND_MIME, tabId)
 }
 
-// 同分组内标签拖动排序；跨分组不支持（标签 cwd 跟随分组）。
+// 同分组内标签拖动排序（顶部水平标签栏使用）
 export function moveTabWithinGroup(tabId: string, targetTabId: string, before: boolean): void {
   if (tabId === targetTabId) return
   const src = findTab(tabId)
@@ -2153,6 +2170,38 @@ export function moveTabWithinGroup(tabId: string, targetTabId: string, before: b
   const toIdx = ids.indexOf(targetTabId) + (before ? 0 : 1)
   ids.splice(toIdx, 0, tabId)
   void op({ op: 'reorderTabs', groupId: src.group.id, ids })
+}
+
+/** 判断源分组的标签是否允许拖入目标分组（同组排序或同工作目录跨组） */
+export function canMoveTabToGroup(srcGroupId: string, targetGroupId: string): boolean {
+  if (srcGroupId === targetGroupId) {
+    return true
+  }
+  const src = groups.find((g) => g.id === srcGroupId)
+  const dst = groups.find((g) => g.id === targetGroupId)
+  if (!src || !dst) {
+    return false
+  }
+  return isSameCwd(src.cwd, dst.cwd, IS_WIN_PLATFORM)
+}
+
+/** 将标签移动到指定分组（同组内走排序，不同组要求同工作目录且自动展开目标分组） */
+export function moveTabToGroup(tabId: string, targetGroupId: string, targetTabId?: string, before?: boolean): void {
+  const src = findTab(tabId)
+  const dst = groups.find((g) => g.id === targetGroupId)
+  if (!src || !dst) {
+    return
+  }
+  if (src.group.id === dst.id) {
+    if (targetTabId) {
+      moveTabWithinGroup(tabId, targetTabId, before === true)
+    }
+    return
+  }
+  if (!isSameCwd(src.group.cwd, dst.cwd, IS_WIN_PLATFORM)) {
+    return
+  }
+  void op({ op: 'moveTab', tabId, targetGroupId, targetTabId, before })
 }
 
 export async function preBoot(): Promise<void> {

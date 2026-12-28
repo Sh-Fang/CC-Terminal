@@ -35,7 +35,8 @@ import {
   newGroup,
   reorderGroups,
   locateActiveTab,
-  moveTabWithinGroup,
+  canMoveTabToGroup,
+  moveTabToGroup,
   setTabDragData,
   getChildren,
   hasActiveSessions
@@ -67,10 +68,11 @@ export function Sidebar() {
   const [dragGroupId, setDragGroupId] = useState<string | null>(null)
   const [dropMark, setDropMark] = useState<{ id: string; before: boolean } | null>(null)
   const dragIdRef = useRef<string | null>(null)
-  // 同分组内标签拖动排序
+  // 标签拖动：同分组排序 + 同工作目录跨分组移动
   const dragTabRef = useRef<{ tabId: string; groupId: string } | null>(null)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [tabDropMark, setTabDropMark] = useState<{ id: string; before: boolean } | null>(null)
+  const [groupTabDropId, setGroupTabDropId] = useState<string | null>(null)
 
   const sidebarRef = useRef<HTMLElement | null>(null)
   const sidebarResizerRef = useRef<HTMLDivElement | null>(null)
@@ -113,36 +115,57 @@ export function Sidebar() {
   }
 
   const onGroupDragOver = (e: RDragEvent<HTMLDivElement>, g: GroupView): void => {
-    if (!dragIdRef.current || g.id === dragIdRef.current) return
+    if (dragIdRef.current) {
+      if (g.id === dragIdRef.current) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      const rect = e.currentTarget.getBoundingClientRect()
+      const before = e.clientY < rect.top + rect.height / 2
+      setDropMark((prev) => (prev && prev.id === g.id && prev.before === before ? prev : { id: g.id, before }))
+      return
+    }
+    // 跨分组拖动标签：仅允许放进同工作目录的其它分组
+    const d = dragTabRef.current
+    if (!d || d.groupId === g.id || !canMoveTabToGroup(d.groupId, g.id)) return
     e.preventDefault()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-    const rect = e.currentTarget.getBoundingClientRect()
-    const before = e.clientY < rect.top + rect.height / 2
-    setDropMark((prev) => (prev && prev.id === g.id && prev.before === before ? prev : { id: g.id, before }))
+    setTabDropMark(null)
+    setGroupTabDropId((prev) => (prev === g.id ? prev : g.id))
   }
 
   const onGroupDragLeave = (e: RDragEvent<HTMLDivElement>, g: GroupView): void => {
     if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return
     setDropMark((prev) => (prev && prev.id === g.id ? null : prev))
+    setGroupTabDropId((prev) => (prev === g.id ? null : prev))
   }
 
   const onGroupDrop = (e: RDragEvent<HTMLDivElement>, g: GroupView): void => {
     const dragId = dragIdRef.current
-    if (!dragId) return
-    e.preventDefault()
-    const before = dropMark != null && dropMark.id === g.id && dropMark.before
-    setDropMark(null)
-    if (g.id === dragId) return
+    if (dragId) {
+      e.preventDefault()
+      const before = dropMark != null && dropMark.id === g.id && dropMark.before
+      setDropMark(null)
+      if (g.id === dragId) return
 
-    const order = groups.map((x) => x.id)
-    const fromIdx = order.indexOf(dragId)
-    if (fromIdx < 0) return
-    order.splice(fromIdx, 1)
-    let toIdx = order.indexOf(g.id)
-    if (toIdx < 0) return
-    if (!before) toIdx += 1
-    order.splice(toIdx, 0, dragId)
-    reorderGroups(order)
+      const order = groups.map((x) => x.id)
+      const fromIdx = order.indexOf(dragId)
+      if (fromIdx < 0) return
+      order.splice(fromIdx, 1)
+      let toIdx = order.indexOf(g.id)
+      if (toIdx < 0) return
+      if (!before) toIdx += 1
+      order.splice(toIdx, 0, dragId)
+      reorderGroups(order)
+      return
+    }
+    const d = dragTabRef.current
+    if (!d || d.groupId === g.id || !canMoveTabToGroup(d.groupId, g.id)) return
+    e.preventDefault()
+    dragTabRef.current = null
+    setDragTabId(null)
+    setTabDropMark(null)
+    setGroupTabDropId(null)
+    moveTabToGroup(d.tabId, g.id)
   }
 
   const onGroupDragEnd = (): void => {
@@ -212,16 +235,18 @@ export function Sidebar() {
           dragTabRef.current = null
           setDragTabId(null)
           setTabDropMark(null)
+          setGroupTabDropId(null)
         }}
-        // 同组拖动才接住画插位线
+        // 同组或同工作目录跨组才接住画插位线
         onDragOver={(e) => {
           const d = dragTabRef.current
-          if (!d || d.tabId === tab.id || d.groupId !== groupId) return
+          if (!d || d.tabId === tab.id || !canMoveTabToGroup(d.groupId, groupId)) return
           e.preventDefault()
           e.stopPropagation()
           if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
           const rect = e.currentTarget.getBoundingClientRect()
           const before = e.clientY < rect.top + rect.height / 2
+          setGroupTabDropId(null)
           setTabDropMark((prev) =>
             prev && prev.id === tab.id && prev.before === before ? prev : { id: tab.id, before }
           )
@@ -232,12 +257,19 @@ export function Sidebar() {
         }}
         onDrop={(e) => {
           const d = dragTabRef.current
-          if (!d || d.groupId !== groupId) return
+          if (!d || d.tabId === tab.id || !canMoveTabToGroup(d.groupId, groupId)) return
           e.preventDefault()
           e.stopPropagation()
-          const before = tabDropMark != null && tabDropMark.id === tab.id && tabDropMark.before
+          const rect = e.currentTarget.getBoundingClientRect()
+          const before =
+            tabDropMark != null && tabDropMark.id === tab.id
+              ? tabDropMark.before
+              : e.clientY < rect.top + rect.height / 2
+          dragTabRef.current = null
+          setDragTabId(null)
           setTabDropMark(null)
-          moveTabWithinGroup(d.tabId, tab.id, before)
+          setGroupTabDropId(null)
+          moveTabToGroup(d.tabId, groupId, tab.id, before)
         }}
         onClick={(e) => {
           // 编辑中点击自身不切换激活
@@ -368,7 +400,11 @@ export function Sidebar() {
       <div
         key={g.id}
         className={
-          'group' + (g.collapsed ? ' collapsed' : '') + (dragGroupId === g.id ? ' dragging' : '') + markCls
+          'group' +
+          (g.collapsed ? ' collapsed' : '') +
+          (dragGroupId === g.id ? ' dragging' : '') +
+          (groupTabDropId === g.id ? ' tab-drop-target' : '') +
+          markCls
         }
         draggable
         data-drag-id={g.id}
